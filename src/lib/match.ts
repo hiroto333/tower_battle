@@ -1,9 +1,9 @@
 import type { Sticker } from "./assets";
-import { radiusOf, STEP, Tower, type Pose } from "./physics";
+import { spawnHeight, STEP, Tower, type Pose } from "./physics";
 import type { Member, Room } from "./room";
 
 export const TURN_SECONDS = 30;
-export const VIEW_WIDTH = 10;
+const AIM_LIMIT = 4.6;
 const INTRO_MS = 2200;
 const SEND_INTERVAL = 80;
 /** 相手側の映像は少し遅らせて再生し、通信の揺れを吸収する */
@@ -101,7 +101,7 @@ export class Match {
     this.aimAngle = 0;
     this.frames = [];
     this.topY = this.tower.top();
-    this.spawnY = this.topY + 1.2 + radiusOf(this.stickers[this.currentSticker()]);
+    this.spawnY = spawnHeight(this.topY, this.stickers[this.currentSticker()]);
   }
 
   currentSticker() {
@@ -123,13 +123,12 @@ export class Match {
 
   moveTo(x: number) {
     if (!this.canAct()) return;
-    const limit = VIEW_WIDTH / 2 - 0.4;
-    this.aimX = Math.max(-limit, Math.min(limit, x));
+    this.aimX = Math.max(-AIM_LIMIT, Math.min(AIM_LIMIT, x));
   }
 
-  rotate() {
+  rotate(direction: 1 | -1 = 1) {
     if (!this.canAct()) return;
-    this.aimAngle -= Math.PI / 4;
+    this.aimAngle -= (direction * Math.PI) / 4;
     this.onSound("rotate");
   }
 

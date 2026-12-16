@@ -9,7 +9,7 @@ import sharp from "sharp";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SIZE = 440; // 長辺のピクセル数
-const BORDER = 9; // ステッカーの白フチ
+const BORDER = 6; // ステッカーの白フチ
 const MAX_POINTS = 34; // 当たり判定の輪郭の頂点数
 const IMAGE = /\.(png|jpe?g|webp|avif|svg)$/i;
 const AUDIO = /\.(mp3|m4a|ogg|wav)$/i;

@@ -6,7 +6,10 @@ import { Match } from "@/lib/match";
 import { findOpponent } from "@/lib/matchmaking";
 import { createId, isOnline, joinRoom, type Member, type Room } from "@/lib/room";
 import { initSound, isMuted, playSound, playTrack, setMuted } from "@/lib/sound";
+import { useDesktop } from "@/lib/useDesktop";
 import Battle from "./Battle";
+import { PlayIcon, SoundIcon } from "./icons";
+import TitleStage from "./TitleStage";
 
 const NAME_KEY = "itoken-name";
 const JOIN_TIMEOUT = 12_000;
@@ -53,6 +56,8 @@ export default function Game() {
   const [waiting, setWaiting] = useState<{ code: string | null } | null>(null);
   const [match, setMatch] = useState<Match | null>(null);
   const [error, setError] = useState("");
+  const [friend, setFriend] = useState(false);
+  const desktop = useDesktop();
   const [copied, setCopied] = useState(false);
   const search = useRef<AbortController | null>(null);
 
@@ -62,7 +67,9 @@ export default function Game() {
     /* eslint-disable react-hooks/set-state-in-effect */
     setMutedState(isMuted());
     setName(localStorage.getItem(NAME_KEY) ?? "");
-    setCode(new URLSearchParams(location.search).get("room") ?? "");
+    const invited = new URLSearchParams(location.search).get("room") ?? "";
+    setCode(invited);
+    setFriend(invited !== "");
     /* eslint-enable react-hooks/set-state-in-effect */
     playTrack("title");
     isOnline().then(setOnline, () => {});
@@ -119,43 +126,41 @@ export default function Game() {
     playTrack("title");
   }
 
-  const sound = (
+  const soundButton = (
     <button
-      className="sound"
-      aria-pressed={!muted}
+      className="round sound"
+      aria-label={muted ? "音を出す" : "音を消す"}
+      title={muted ? "音を出す" : "音を消す"}
       onClick={() => {
         setMuted(!muted);
         setMutedState(!muted);
       }}
     >
-      音 {muted ? "オフ" : "オン"}
+      <SoundIcon muted={muted} />
     </button>
   );
 
-  if (match)
-    return (
-      <div className="app">
-        <Battle match={match} onExit={exit} />
-        {sound}
-      </div>
-    );
+  if (match) return <Battle match={match} onExit={exit} soundButton={soundButton} />;
 
   const cleanCode = code.normalize("NFKC").trim().slice(0, 20);
   return (
-    <div className="app">
-      {sound}
-      <main className="title">
+    <main className={`title ${desktop ? "desktop" : "mobile"}`}>
+      <TitleStage desktop={desktop} />
+      <div className="corner">{soundButton}</div>
+
+      <div className="menu">
         <h1>
           <span>いとけん</span>
-          タワーバトル
+          <span>タワーバトル</span>
         </h1>
 
         {waiting ? (
-          <section className="panel" aria-live="polite">
+          <section className="card" aria-live="polite">
             <h2>{waiting.code ? `合言葉「${waiting.code}」で待っています` : "対戦相手を探しています"}</h2>
             <p>{waiting.code ? "相手が同じ合言葉を入れると始まります。" : "見つかるとすぐに始まります。"}</p>
             {waiting.code && (
               <button
+                className="small"
                 onClick={async () => {
                   const url = `${location.origin}/?room=${encodeURIComponent(waiting.code!)}`;
                   try {
@@ -169,49 +174,69 @@ export default function Game() {
                 {copied ? "コピーしました" : "招待リンクをコピー"}
               </button>
             )}
-            <button onClick={cancel}>やめる</button>
+            <button className="plain" onClick={cancel}>
+              やめる
+            </button>
           </section>
-        ) : (
-          <section className="panel">
+        ) : friend ? (
+          <form
+            className="card"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (cleanCode) void start(cleanCode);
+            }}
+          >
             <label>
               なまえ
               <input value={name} maxLength={12} placeholder="名無し" onChange={(e) => setName(e.target.value)} />
             </label>
-            <button className="primary" onClick={() => start(null)}>
+            <label>
+              合言葉
+              <input value={code} maxLength={20} placeholder="例：ゼミ室" onChange={(e) => setCode(e.target.value)} />
+            </label>
+            <button className="small" disabled={!cleanCode}>
+              部屋に入る
+            </button>
+            <button type="button" className="plain" onClick={() => setFriend(false)}>
+              もどる
+            </button>
+          </form>
+        ) : (
+          <section className="home">
+            <label className="name">
+              なまえ
+              <input value={name} maxLength={12} placeholder="名無し" onChange={(e) => setName(e.target.value)} />
+            </label>
+            <button className="play" onClick={() => start(null)}>
+              <span>
+                <PlayIcon />
+              </span>
               だれかと対戦
             </button>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (cleanCode) void start(cleanCode);
-              }}
-            >
-              <label>
-                合言葉
-                <input value={code} maxLength={20} placeholder="例：ゼミ室" onChange={(e) => setCode(e.target.value)} />
-              </label>
-              <button disabled={!cleanCode}>友達と対戦</button>
-            </form>
-            <button onClick={() => setMatch(new Match(stickers, createId(), player(), null, null, playSound))}>
-              ひとりで練習
-            </button>
-            {error && <p className="error">{error}</p>}
-            {online === false && (
-              <p className="notice">
-                オンライン対戦は準備中です。今は同じブラウザの別タブとだけ対戦できます（ABLY_API_KEY が未設定）。
-              </p>
-            )}
+            <div className="more">
+              <button className="small" onClick={() => setFriend(true)}>
+                友達と対戦
+              </button>
+              <button
+                className="small"
+                onClick={() => setMatch(new Match(stickers, createId(), player(), null, null, playSound))}
+              >
+                ひとりで練習
+              </button>
+            </div>
           </section>
         )}
-
-        <div className="pile" aria-hidden="true">
-          {stickers.slice(0, 5).map((s) => (
-            // 変換済みの小さな画像なので next/image は使わない
-            // eslint-disable-next-line @next/next/no-img-element
-            <img key={s.src} src={s.src} alt="" />
-          ))}
-        </div>
-      </main>
-    </div>
+        {error && (
+          <p className="note" role="alert">
+            {error}
+          </p>
+        )}
+        {online === false && (
+          <p className="note">
+            オンライン対戦は準備中です。今は同じブラウザの別タブとだけ対戦できます（ABLY_API_KEY が未設定）。
+          </p>
+        )}
+      </div>
+    </main>
   );
 }

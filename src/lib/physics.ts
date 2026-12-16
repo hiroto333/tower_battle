@@ -6,6 +6,8 @@ export const STAGE_THICK = 0.45;
 export const STEP = 1 / 60;
 /** これより下に落ちたら負け */
 const FALL_Y = -5;
+/** 高い所から落としても衝撃が強くなりすぎないようにする */
+const MAX_FALL_SPEED = 7.5;
 /** 動きが収まらなくても、この秒数で次の手番に進む */
 const MAX_SIM = 12;
 
@@ -55,6 +57,11 @@ export class Tower {
 
   /** 1 ステップ進める。決着がついたら結果を返す */
   step(): "moving" | "settled" | "fell" {
+    if (!this.landed) {
+      const body = this.pieces.at(-1)?.body;
+      const v = body?.getLinearVelocity();
+      if (body && v && v.y < -MAX_FALL_SPEED) body.setLinearVelocity({ x: v.x, y: -MAX_FALL_SPEED });
+    }
     this.world.step(STEP, 10, 8);
     this.simTime += STEP;
     let still = true;
@@ -96,6 +103,11 @@ export class Tower {
         for (const [x, y] of poly) top = Math.max(top, body.getWorldPoint({ x, y }).y);
     return top;
   }
+}
+
+/** 落とし始める高さ。タワーとの間を広めに空ける */
+export function spawnHeight(top: number, s: Sticker): number {
+  return Math.max(7, top + 4) + radiusOf(s);
 }
 
 export function radiusOf(s: Sticker): number {

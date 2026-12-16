@@ -1,12 +1,60 @@
 import type { Sticker } from "./assets";
-import { VIEW_WIDTH, type Match } from "./match";
-import { STAGE_HALF, STAGE_THICK, type Pose } from "./physics";
+import { STAGE_HALF, STAGE_THICK, type Pose, type Tower } from "./physics";
 
-const INK = "#1d2b53";
+/** 画面に必ず収める物理世界の幅と高さ */
+const MIN_WIDTH = 10;
+const MIN_HEIGHT = 15;
+
+export type Scene = {
+  tower: Tower;
+  /** 構えているステッカー */
+  aim?: { sticker: number; pose: Pose };
+  /** ここまでは画面に入れたい高さ */
+  reach: number;
+  /** 操作ボタンや表示に隠れる上下の幅（px） */
+  inset: { top: number; bottom: number };
+  /** 紙吹雪の経過秒数 */
+  confetti?: number;
+};
+
+const CLOUDS = [
+  { x: -0.36, y: 9.5, s: 1 },
+  { x: 0.3, y: 5.2, s: 0.65 },
+  { x: 0.34, y: 21, s: 1 },
+  { x: -0.38, y: 25, s: 0.8 },
+  { x: 0.2, y: 30, s: 0.7 },
+  { x: -0.3, y: 35, s: 1.1 },
+];
+const CONFETTI = ["#ff7eb6", "#ffd84d", "#ffffff", "#5fd35f", "#ff9f43"];
+
+export async function loadImages(stickers: Sticker[]) {
+  const images = stickers.map((s) => {
+    const img = new Image();
+    img.src = s.src;
+    return img;
+  });
+  await Promise.all(images.map((img) => img.decode()));
+  return images;
+}
+
+/** 画面の大きさと解像度に canvas を合わせる */
+export function fitCanvas(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D) {
+  const ratio = Math.min(devicePixelRatio || 1, 2);
+  const { clientWidth: width, clientHeight: height } = canvas;
+  const [w, h] = [Math.round(width * ratio), Math.round(height * ratio)];
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  return { width, height };
+}
 
 export class Renderer {
   private top: number | null = null;
   private scale = 1;
+  private width = 0;
+  private height = 0;
 
   constructor(
     private ctx: CanvasRenderingContext2D,
@@ -14,92 +62,111 @@ export class Renderer {
     private images: HTMLImageElement[],
   ) {}
 
+  private x = (v: number) => this.width / 2 + v * this.scale;
+  private y = (v: number) => (this.top! - v) * this.scale;
+
   /** 画面上の x 座標を物理世界の x に直す */
   toWorldX(px: number) {
-    return px / this.scale - VIEW_WIDTH / 2;
+    return (px - this.width / 2) / this.scale;
   }
 
-  draw(match: Match, width: number, height: number, dt: number) {
+  draw({ tower, aim, reach, inset, confetti }: Scene, width: number, height: number, dt: number) {
+    const resized = width !== this.width || height !== this.height;
+    this.width = width;
+    this.height = height;
+    this.scale = Math.min(width / MIN_WIDTH, height / MIN_HEIGHT);
+    const rest = (height - inset.bottom) / this.scale;
+    const target = Math.max(rest, reach + inset.top / this.scale);
+    this.top =
+      this.top === null || resized ? target : this.top + (target - this.top) * Math.min(1, dt * 4);
+
+    this.ctx.clearRect(0, 0, width, height);
+    this.sun();
+    this.clouds(rest);
+    this.ground();
+    tower.poses().forEach((pose, i) => this.sticker(tower.pieces[i].sticker, pose));
+    if (aim) this.sticker(aim.sticker, aim.pose);
+    if (confetti !== undefined) this.confetti(confetti);
+  }
+
+  private sun() {
     const { ctx } = this;
-    this.scale = width / VIEW_WIDTH;
-    const rows = height / this.scale;
-    const target = Math.max(rows - 4, match.spawnY + 3.6);
-    this.top = this.top === null ? target : this.top + (target - this.top) * Math.min(1, dt * 4);
-    const y = (v: number) => (this.top! - v) * this.scale;
-    const x = (v: number) => (v + VIEW_WIDTH / 2) * this.scale;
-
-    ctx.clearRect(0, 0, width, height);
-    this.grid(width, rows, y);
-    this.bench(x, y, height);
-
-    match.tower.poses().forEach((pose, i) => this.sticker(match.tower.pieces[i].sticker, pose, x, y));
-
-    if (match.phase === "aim") {
-      ctx.strokeStyle = match.isMine() ? "rgb(214 58 70 / .5)" : "rgb(37 99 200 / .5)";
-      ctx.lineWidth = 2;
-      ctx.setLineDash([5, 7]);
-      ctx.beginPath();
-      ctx.moveTo(x(match.aimX), y(match.spawnY));
-      ctx.lineTo(x(match.aimX), y(0));
-      ctx.stroke();
-      ctx.setLineDash([]);
-      this.sticker(match.currentSticker(), [match.aimX, match.spawnY, match.aimAngle], x, y);
-    }
-  }
-
-  private grid(width: number, rows: number, y: (v: number) => number) {
-    const { ctx, scale } = this;
-    const from = Math.floor(this.top! - rows);
-    for (let v = from; v <= this.top!; v++) {
-      const major = v % 5 === 0;
-      ctx.strokeStyle = major ? "#9fc9c4" : "#d3e6e2";
-      ctx.lineWidth = major ? 1.5 : 1;
-      ctx.beginPath();
-      ctx.moveTo(0, y(v));
-      ctx.lineTo(width, y(v));
-      ctx.stroke();
-      if (major && v > 0 && y(v) > 150) {
-        ctx.fillStyle = "#4f8580";
-        ctx.font = `${Math.round(scale * 0.36)}px sans-serif`;
-        ctx.fillText(`${v} m`, 8, y(v) - 5);
-      }
-    }
-    ctx.strokeStyle = "#d3e6e2";
-    ctx.lineWidth = 1;
+    const r = Math.max(34, Math.min(70, Math.min(this.width, this.height) * 0.09));
+    ctx.save();
+    ctx.translate(this.width - r * 1.35, r * 1.45);
+    ctx.fillStyle = "#ffd95e";
     ctx.beginPath();
-    for (let i = 1; i < VIEW_WIDTH; i++) {
-      ctx.moveTo(i * scale, 0);
-      ctx.lineTo(i * scale, rows * scale);
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+    for (let i = 0; i < 12; i++) {
+      ctx.rotate(Math.PI / 6);
+      ctx.beginPath();
+      ctx.roundRect(r * 1.2, -r * 0.085, r * (i % 2 ? 0.22 : 0.36), r * 0.17, r * 0.08);
+      ctx.fill();
     }
-    ctx.stroke();
+    ctx.restore();
   }
 
-  private bench(x: (v: number) => number, y: (v: number) => number, height: number) {
-    const { ctx, scale } = this;
-    if (y(0) > height) return;
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = INK;
-    ctx.fillStyle = "#b9c4cf";
-    for (const side of [-1, 1]) {
-      const left = x(side * (STAGE_HALF - 0.5) - 0.14);
-      ctx.fillRect(left, y(-STAGE_THICK), scale * 0.28, height);
-      ctx.strokeRect(left, y(-STAGE_THICK), scale * 0.28, height);
+  /** 雲はタワーよりゆっくり流れ、登っていく感じを出す */
+  private clouds(rest: number) {
+    const { ctx } = this;
+    const lift = (this.top! - rest) * 0.6;
+    ctx.fillStyle = "#fff";
+    for (const c of CLOUDS) {
+      const x = this.width * (0.5 + c.x);
+      const y = (rest + lift - c.y) * this.scale;
+      const u = c.s * Math.min(this.scale, 46);
+      if (y < -u * 2 || y > this.height + u * 2) continue;
+      ctx.beginPath();
+      ctx.ellipse(x, y, u * 1.7, u * 0.55, 0, 0, Math.PI * 2);
+      ctx.ellipse(x - u * 0.45, y - u * 0.4, u * 0.75, u * 0.6, 0, 0, Math.PI * 2);
+      ctx.ellipse(x + u * 0.5, y - u * 0.28, u * 0.6, u * 0.45, 0, 0, Math.PI * 2);
+      ctx.fill("nonzero");
     }
-    ctx.fillStyle = "#e9b872";
-    ctx.fillRect(x(-STAGE_HALF), y(0), STAGE_HALF * 2 * scale, STAGE_THICK * scale);
-    ctx.strokeRect(x(-STAGE_HALF), y(0), STAGE_HALF * 2 * scale, STAGE_THICK * scale);
   }
 
-  private sticker(index: number, [px, py, a]: Pose, x: (v: number) => number, y: (v: number) => number) {
+  private ground() {
+    const { ctx, x, y } = this;
+    const teeth = 11;
+    const step = (STAGE_HALF * 2) / teeth;
+    ctx.fillStyle = "#1f9d3a";
+    ctx.beginPath();
+    ctx.moveTo(x(-STAGE_HALF), y(0));
+    ctx.lineTo(x(STAGE_HALF), y(0));
+    for (let i = teeth; i > 0; i--) {
+      const right = -STAGE_HALF + step * i;
+      ctx.lineTo(x(right - step * 0.12), y(-STAGE_THICK * 0.55));
+      ctx.lineTo(x(right - step * 0.5), y(-STAGE_THICK - [0.1, 0.4, 0.2][i % 3]));
+      ctx.lineTo(x(right - step * 0.88), y(-STAGE_THICK * 0.55));
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = "#4cc95c";
+    ctx.fillRect(x(-STAGE_HALF), y(0), STAGE_HALF * 2 * this.scale, this.scale * 0.13);
+  }
+
+  private sticker(index: number, [px, py, a]: Pose) {
     const { ctx, scale } = this;
     const s = this.stickers[index];
     ctx.save();
-    ctx.shadowColor = "rgb(29 43 83 / .35)";
-    ctx.shadowBlur = 5;
-    ctx.shadowOffsetY = 2;
-    ctx.translate(x(px), y(py));
+    ctx.translate(this.x(px), this.y(py));
     ctx.rotate(-a);
     ctx.drawImage(this.images[index], -s.cx * scale, -s.cy * scale, s.w * scale, s.h * scale);
     ctx.restore();
+  }
+
+  private confetti(time: number) {
+    const { ctx } = this;
+    const random = (i: number) => Math.abs(Math.sin(i * 127.1) * 43758.5) % 1;
+    for (let i = 0; i < 90; i++) {
+      const y = (time * (0.16 + random(i) * 0.14) - random(i + 200) * 0.9) * this.height;
+      if (y < -20 || y > this.height) continue;
+      ctx.save();
+      ctx.translate(random(i + 100) * this.width + Math.sin(time * 2 + i) * 14, y);
+      ctx.rotate(time * (1 + random(i + 300) * 3) + i);
+      ctx.fillStyle = CONFETTI[i % CONFETTI.length];
+      ctx.fillRect(-5, -4, 10, 8);
+      ctx.restore();
+    }
   }
 }

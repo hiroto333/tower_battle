@@ -1,8 +1,8 @@
 import type { Metadata, Viewport } from "next";
-import { Yusei_Magic } from "next/font/google";
+import { Mochiy_Pop_One } from "next/font/google";
 import "./globals.css";
 
-const marker = Yusei_Magic({ weight: "400", preload: false, variable: "--marker" });
+const pop = Mochiy_Pop_One({ weight: "400", preload: false, variable: "--pop" });
 
 export const metadata: Metadata = {
   title: "いとけんタワーバトル",
@@ -14,12 +14,12 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#f6faf8",
+  themeColor: "#27bdf2",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="ja" className={marker.variable}>
+    <html lang="ja" className={pop.variable}>
       <body>{children}</body>
     </html>
   );
