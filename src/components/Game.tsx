@@ -2,17 +2,29 @@
 
 import { useEffect, useRef, useState } from "react";
 import { stickers } from "@/lib/assets";
-import { Match } from "@/lib/match";
+import { Match, type MatchEvents } from "@/lib/match";
 import { findOpponent } from "@/lib/matchmaking";
 import { createId, isOnline, joinRoom, type Member, type Room } from "@/lib/room";
 import { initSound, isMuted, playSound, playTrack, setMuted } from "@/lib/sound";
 import { useDesktop } from "@/lib/useDesktop";
+import { earn, rewardFor, useWallet } from "@/lib/wallet";
 import Battle from "./Battle";
+import Gacha from "./Gacha";
 import { PlayIcon, SoundIcon } from "./icons";
 import TitleStage from "./TitleStage";
 
 const NAME_KEY = "itoken-name";
 const JOIN_TIMEOUT = 12_000;
+
+const online1v1: MatchEvents = {
+  onSound: playSound,
+  onFinish(result, count) {
+    const coins = rewardFor(result, count);
+    earn(coins);
+    return coins;
+  },
+};
+const practice: MatchEvents = { onSound: playSound, onFinish: () => 0 };
 
 /** 二人とも専用の部屋に入ったら対戦を始める。相手が来なければ null */
 async function openMatch(online: boolean, matchId: string, me: Member, peer: Member, signal: AbortSignal) {
@@ -42,7 +54,7 @@ async function openMatch(online: boolean, matchId: string, me: Member, peer: Mem
     room.close();
     return null;
   }
-  match = new Match(stickers, matchId, me, peer, room, playSound);
+  match = new Match(stickers, matchId, me, peer, room, online1v1);
   match.onMembers(members);
   for (const m of early) match.receive(...m);
   return match;
@@ -57,6 +69,8 @@ export default function Game() {
   const [match, setMatch] = useState<Match | null>(null);
   const [error, setError] = useState("");
   const [friend, setFriend] = useState(false);
+  const [gacha, setGacha] = useState(false);
+  const { coins } = useWallet();
   const desktop = useDesktop();
   const [copied, setCopied] = useState(false);
   const search = useRef<AbortController | null>(null);
@@ -146,7 +160,13 @@ export default function Game() {
   return (
     <main className={`title ${desktop ? "desktop" : "mobile"}`}>
       <TitleStage desktop={desktop} />
-      <div className="corner">{soundButton}</div>
+      <div className="corner">
+        {soundButton}
+        <p className="coins" aria-label={`${coins} コイン`}>
+          <i />
+          {coins}
+        </p>
+      </div>
 
       <div className="menu">
         <h1>
@@ -178,6 +198,8 @@ export default function Game() {
               やめる
             </button>
           </section>
+        ) : gacha ? (
+          <Gacha onClose={() => setGacha(false)} />
         ) : friend ? (
           <form
             className="card"
@@ -219,9 +241,12 @@ export default function Game() {
               </button>
               <button
                 className="small"
-                onClick={() => setMatch(new Match(stickers, createId(), player(), null, null, playSound))}
+                onClick={() => setMatch(new Match(stickers, createId(), player(), null, null, practice))}
               >
                 ひとりで練習
+              </button>
+              <button className="small wide" onClick={() => setGacha(true)}>
+                スタンプガチャ
               </button>
             </div>
           </section>

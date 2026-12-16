@@ -82,6 +82,8 @@ export function playSound(sound: Sound) {
   if (sound === "rotate") tone(520, 700, 0, 0.07, "triangle", 0.15);
   if (sound === "drop") tone(700, 220, 0, 0.22, "sine", 0.18);
   if (sound === "land") tone(150, 50, 0, 0.16, "triangle", 0.5);
+  if (sound === "stamp") tone(660, 990, 0, 0.12, "sine", 0.2);
+  if (sound === "gacha") [784, 988, 1319].forEach((f, i) => tone(f, f, i * 0.08, 0.25, "triangle", 0.2));
   if (sound === "win") [523, 659, 784, 1047].forEach((f, i) => tone(f, f, i * 0.12, 0.3, "triangle", 0.2));
   if (sound === "lose") [392, 330, 262].forEach((f, i) => tone(f, f * 0.94, i * 0.18, 0.35, "triangle", 0.2));
 }

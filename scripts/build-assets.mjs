@@ -12,6 +12,9 @@ const SIZE = 440; // 長辺のピクセル数
 const BORDER = 6; // ステッカーの白フチ
 const MAX_POINTS = 34; // 当たり判定の輪郭の頂点数
 const IMAGE = /\.(png|jpe?g|webp|avif|svg)$/i;
+const STAMP = /\.(png|jpe?g|webp|avif|svg|gif)$/i;
+const STAMP_SIZE = 320;
+const RARITIES = ["N", "R", "SR"];
 const AUDIO = /\.(mp3|m4a|ogg|wav)$/i;
 const TRACKS = ["title", "battle", "result"];
 
@@ -257,7 +260,8 @@ async function buildSticker(file) {
 
 await rm(path.join(ROOT, "public/stickers"), { recursive: true, force: true });
 await rm(path.join(ROOT, "public/audio"), { recursive: true, force: true });
-for (const d of ["public/stickers", "public/audio", "src/generated"])
+await rm(path.join(ROOT, "public/stamps"), { recursive: true, force: true });
+for (const d of ["public/stickers", "public/audio", "public/stamps", "src/generated"])
   await mkdir(path.join(ROOT, d), { recursive: true });
 
 const dir = "assets/stickers";
@@ -278,6 +282,38 @@ for (const n of files) {
 }
 if (!stickers.length) throw new Error("assets/stickers に使える画像が 1 枚もありません");
 
+// スタンプは名前を ID として使う（画像を差し替えても、持っている人の分は残る）
+const stamps = [];
+for (const n of await list("assets/stamps")) {
+  const [, name, mark] = path.parse(n).name.normalize("NFC").match(/^(.*?)(?:@([A-Za-z]+))?$/);
+  const rarity = (mark ?? "N").toUpperCase();
+  if (!STAMP.test(n)) {
+    console.warn(`⚠ ${n}: 対応していない形式です（PNG / JPG / WebP / GIF にしてください）`);
+    continue;
+  }
+  if (!name || !RARITIES.includes(rarity)) {
+    console.warn(`⚠ ${n}: 使いません（「名前@R.png」のように、@ の後ろは ${RARITIES.join(" / ")} にしてください）`);
+    continue;
+  }
+  if (stamps.some((s) => s.name === name)) {
+    console.warn(`⚠ ${n}: 同じ名前のスタンプがあるので使いません`);
+    continue;
+  }
+  try {
+    const animated = /\.gif$/i.test(n);
+    const image = sharp(path.join(ROOT, "assets/stamps", n), animated ? { animated } : { density: 200 });
+    const webp = await (animated ? image : image.rotate())
+      .resize(STAMP_SIZE, STAMP_SIZE, { fit: "inside" })
+      .webp({ quality: 85 })
+      .toBuffer();
+    const src = `/stamps/${hash(webp)}.webp`;
+    await writeFile(path.join(ROOT, "public", src), webp);
+    stamps.push({ name, src, rarity });
+  } catch (e) {
+    console.warn(`⚠ ${n}: 読み込めませんでした（${e.message}）`);
+  }
+}
+
 const audio = {};
 for (const n of await list("assets/audio")) {
   const { name, ext } = path.parse(n);
@@ -291,5 +327,5 @@ for (const n of await list("assets/audio")) {
   audio[name] = to;
 }
 
-await writeFile(path.join(ROOT, "src/generated/assets.json"), JSON.stringify({ stickers, audio }));
-console.log(`ステッカー ${stickers.length} 枚、BGM ${Object.keys(audio).length} 曲を取り込みました`);
+await writeFile(path.join(ROOT, "src/generated/assets.json"), JSON.stringify({ stickers, stamps, audio }));
+console.log(`ステッカー ${stickers.length} 枚、スタンプ ${stamps.length} 個、BGM ${Object.keys(audio).length} 曲を取り込みました`);

@@ -9,11 +9,19 @@ const SEND_INTERVAL = 80;
 /** 相手側の映像は少し遅らせて再生し、通信の揺れを吸収する */
 const PLAYBACK_DELAY = 0.18;
 const LEAVE_GRACE = 10_000;
+const STAMP_SHOWN = 3000;
+export const STAMP_COOLDOWN = 1200;
 const SILENCE_LIMIT = (TURN_SECONDS + 20) * 1000;
 
 export type Result = {
   outcome: "win" | "lose" | "done" | "aborted";
   reason: "fell" | "left" | "connection";
+};
+export type Reaction = { name: string; at: number };
+export type MatchEvents = {
+  onSound(sound: Sound): void;
+  /** 1 戦の決着ごとに 1 回だけ呼ばれ、もらえるコインを返す */
+  onFinish(result: Result, count: number): number;
 };
 export type View = {
   phase: "aim" | "fall" | "over";
@@ -26,9 +34,11 @@ export type View = {
   intro: boolean;
   online: boolean;
   result: Result | null;
+  reward: number;
+  stamps: { mine: Reaction | null; peer: Reaction | null };
   rematch: { mine: boolean; peer: boolean };
 };
-export type Sound = "rotate" | "drop" | "land" | "win" | "lose";
+export type Sound = "rotate" | "drop" | "land" | "win" | "lose" | "stamp" | "gacha";
 
 type Frame = { s: number; poses: Pose[]; landed: boolean; end?: "settled" | "fell" };
 type Aim = { round: number; turn: number; x: number; y: number; a: number };
@@ -59,6 +69,8 @@ export class Match {
   private round = 0;
   private turn = 0;
   private result: Result | null = null;
+  private reward = 0;
+  private stamps: View["stamps"] = { mine: null, peer: null };
   private rematch = { mine: false, peer: false };
   private turnStart = 0;
   private lastTick = 0;
@@ -78,7 +90,7 @@ export class Match {
     readonly me: Member,
     readonly peer: Member | null,
     private room: Room | null,
-    private onSound: (s: Sound) => void,
+    private events: MatchEvents,
   ) {
     this.tower = new Tower(stickers);
     this.begin();
@@ -88,6 +100,7 @@ export class Match {
     this.tower = new Tower(this.stickers);
     this.turn = 0;
     this.result = null;
+    this.reward = 0;
     this.rematch = { mine: false, peer: false };
     this.topY = 0;
     this.startTurn(performance.now() + INTRO_MS);
@@ -129,7 +142,7 @@ export class Match {
   rotate(direction: 1 | -1 = 1) {
     if (!this.canAct()) return;
     this.aimAngle -= (direction * Math.PI) / 4;
-    this.onSound("rotate");
+    this.events.onSound("rotate");
   }
 
   drop() {
@@ -137,6 +150,14 @@ export class Match {
     const aim = this.aim();
     this.send("drop", aim);
     this.release(aim);
+  }
+
+  sendStamp(name: string) {
+    const now = performance.now();
+    if (!this.peer || (this.stamps.mine && now - this.stamps.mine.at < STAMP_COOLDOWN)) return;
+    this.stamps.mine = { name, at: now };
+    this.send("stamp", { name });
+    this.events.onSound("stamp");
   }
 
   requestRematch() {
@@ -181,6 +202,14 @@ export class Match {
       this.peerGoneAt = -Infinity;
       return this.finish({ outcome: "win", reason: "left" });
     }
+    if (type === "stamp") {
+      const { name } = (data ?? {}) as { name?: unknown };
+      const now = performance.now();
+      const tooFast = this.stamps.peer && now - this.stamps.peer.at < STAMP_COOLDOWN / 2;
+      if (typeof name !== "string" || tooFast) return;
+      this.stamps.peer = { name, at: now };
+      return this.events.onSound("stamp");
+    }
     if (d.round !== this.round) return;
     if (type === "rematch") {
       this.rematch.peer = true;
@@ -216,14 +245,15 @@ export class Match {
     this.playback = -PLAYBACK_DELAY;
     this.playLanded = false;
     this.frames = [{ s: 0, poses: this.tower.poses(), landed: false }];
-    this.onSound("drop");
+    this.events.onSound("drop");
   }
 
   private finish(result: Result) {
     if (this.result) return;
     this.result = result;
     this.phase = "over";
-    this.onSound(result.outcome === "win" ? "win" : "lose");
+    this.reward = this.events.onFinish(result, this.turn);
+    this.events.onSound(result.outcome === "win" ? "win" : "lose");
   }
 
   private endTurn(end: "settled" | "fell", poses: Pose[]) {
@@ -271,7 +301,7 @@ export class Match {
       this.carry -= STEP;
       const before = this.tower.landed;
       const state = this.tower.step();
-      if (!before && this.tower.landed) this.onSound("land");
+      if (!before && this.tower.landed) this.events.onSound("land");
       if (state === "moving") continue;
       const poses = this.tower.poses();
       this.sendFrame(poses, state);
@@ -296,7 +326,7 @@ export class Match {
     const [a, b] = this.frames;
     if (a.landed && !this.playLanded) {
       this.playLanded = true;
-      this.onSound("land");
+      this.events.onSound("land");
     }
     if (a.end) return this.endTurn(a.end, a.poses);
     if (!b) return this.tower.setPoses(a.poses);
@@ -329,6 +359,7 @@ export class Match {
 
   view(): View {
     const now = performance.now();
+    const recent = (r: Reaction | null) => (r && now - r.at < STAMP_SHOWN ? r : null);
     return {
       phase: this.phase,
       turn: this.turn,
@@ -340,6 +371,8 @@ export class Match {
       intro: now < this.turnStart && this.turn === 0,
       online: !this.peer || !!this.room?.connected(),
       result: this.result,
+      reward: this.reward,
+      stamps: { mine: recent(this.stamps.mine), peer: recent(this.stamps.peer) },
       rematch: { ...this.rematch },
     };
   }

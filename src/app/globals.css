@@ -426,7 +426,7 @@ h2 {
   position: absolute;
   inset: auto 0 0;
   display: grid;
-  grid-template-columns: auto auto;
+  grid-template-columns: repeat(3, auto);
   justify-content: space-between;
   gap: 8px 0;
   max-width: 560px;
@@ -440,6 +440,7 @@ h2 {
 }
 
 .controls .sound {
+  grid-column: 3;
   justify-self: end;
 }
 
@@ -486,6 +487,254 @@ h2 {
   margin: 0 auto;
 }
 
+/* ---------- コイン・スタンプ・ガチャ ---------- */
+.coins {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  align-self: center;
+  padding: 0 16px 0 8px;
+  border-radius: 22px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.coins i {
+  width: 28px;
+  height: 28px;
+  border: 4px solid #e79a00;
+  border-radius: 50%;
+  background: #ffd84d;
+}
+
+.reward {
+  margin-top: 8px;
+  -webkit-text-stroke: 0;
+}
+
+.battle.desktop .reward .coins {
+  background: #fff3cf;
+}
+
+.more .wide {
+  grid-column: 1 / -1;
+}
+
+.gacha {
+  text-align: center;
+}
+
+.prize {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  height: 190px;
+  border-radius: 16px;
+  background: #fff3cf;
+}
+
+.prize img {
+  width: 130px;
+  height: 130px;
+  object-fit: contain;
+  animation: pop 0.35s ease-out;
+}
+
+.prize b {
+  margin-left: 8px;
+  color: var(--pink-text);
+}
+
+.rarity {
+  margin-right: 8px;
+  padding: 2px 10px;
+  border-radius: 8px;
+  background: #dbe6ec;
+}
+
+.rarity.R {
+  background: #bfe3ff;
+}
+
+.rarity.SR {
+  background: var(--sun);
+}
+
+.capsule {
+  width: 110px;
+  height: 110px;
+  border: 6px solid var(--ink);
+  border-radius: 50%;
+  background: linear-gradient(#fff 46%, var(--ink) 46% 52%, var(--pink) 52%);
+}
+
+.capsule.rolling {
+  animation: shake 0.3s linear infinite;
+}
+
+.hint {
+  font-size: 13px;
+}
+
+h3 {
+  font-size: 15px;
+}
+
+.collection,
+.picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(68px, 1fr));
+  gap: 8px;
+  list-style: none;
+}
+
+.collection li {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  border-radius: 12px;
+  background: #e6f4fa;
+}
+
+.collection li.unknown {
+  color: #55788a;
+  font-size: 24px;
+}
+
+.collection img,
+.picker img {
+  width: 100%;
+  height: 100%;
+  padding: 4px;
+  object-fit: contain;
+}
+
+.collection small {
+  position: absolute;
+  right: 4px;
+  bottom: 2px;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--ink);
+  color: #fff;
+  font-size: 12px;
+}
+
+.picker {
+  position: absolute;
+  z-index: 4;
+  right: 12px;
+  bottom: calc(var(--safe-bottom) + 12px);
+  left: 12px;
+  display: grid;
+  gap: 12px;
+  max-width: 460px;
+  margin: 0 auto;
+  padding: 14px;
+  border-radius: 20px;
+  background: #fff;
+}
+
+.picker-grid {
+  max-height: min(190px, 40dvh);
+  overflow-y: auto;
+}
+
+.picker-grid button {
+  aspect-ratio: 1;
+  border-radius: 12px;
+  background: #e6f4fa;
+}
+
+.picker .plain {
+  background: #e6f4fa;
+}
+
+.battle.desktop .picker {
+  top: 84px;
+  right: auto;
+  bottom: auto;
+  left: 14px;
+  width: 360px;
+}
+
+.battle.desktop .picker-grid {
+  max-height: 340px;
+}
+
+.reaction {
+  position: absolute;
+  z-index: 3;
+  top: calc(var(--safe-top) + 112px);
+  width: 116px;
+  height: 116px;
+  object-fit: contain;
+  pointer-events: none;
+  animation: pop 0.3s ease-out;
+}
+
+/* 結果の文字に重ならない高さまで下げる */
+.battle.mobile[data-phase="over"] .reaction {
+  top: calc(var(--safe-top) + 290px);
+}
+
+.reaction.mine {
+  left: 12px;
+}
+
+.reaction.peer {
+  right: 12px;
+}
+
+.battle.desktop .reaction {
+  top: 190px;
+  width: 170px;
+  height: 170px;
+}
+
+.battle.desktop .reaction.mine {
+  left: calc(50% - 400px);
+}
+
+.battle.desktop .reaction.peer {
+  right: calc(50% - 400px);
+}
+
+.result-actions .stamp-button {
+  justify-self: center;
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  70% {
+    transform: scale(1.12);
+  }
+}
+
+@keyframes shake {
+  25% {
+    transform: translateX(-8px) rotate(-12deg);
+  }
+  75% {
+    transform: translateX(8px) rotate(12deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .capsule.rolling,
+  .prize img,
+  .reaction {
+    animation: none;
+  }
+}
+
 /* 背の低いスマホ */
 @media (orientation: portrait) and (max-height: 720px) {
   .title.mobile .menu {
@@ -508,7 +757,7 @@ h2 {
 @media (orientation: landscape) and (max-height: 479px) {
   .controls {
     max-width: none;
-    grid-template-columns: auto auto 1fr;
+    grid-template-columns: auto auto auto 1fr;
     justify-content: start;
     align-items: end;
     gap: 10px;
