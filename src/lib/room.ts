@@ -1,0 +1,126 @@
+// 通信の土台。ABLY_API_KEY があれば Ably、なければ同じブラウザのタブ同士でつなぐ。
+import type { PresenceMessage, Realtime } from "ably";
+
+export type Member = { id: string; name: string };
+export type Handlers = {
+  onMessage(from: string, type: string, data: unknown): void;
+  onMembers(members: Member[]): void;
+};
+export interface Room {
+  publish(type: string, data?: unknown): Promise<void>;
+  connected(): boolean;
+  close(): void;
+}
+
+export function createId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(9));
+  return Array.from(bytes, (b) => b.toString(36).padStart(2, "0")).join("");
+}
+
+export async function isOnline(): Promise<boolean> {
+  const res = await fetch("/api/ably-token?clientId=status-check", { cache: "no-store" });
+  if (res.status === 503) return false;
+  if (!res.ok) throw new Error("通信サーバーに接続できませんでした");
+  return true;
+}
+
+const CONNECT_TIMEOUT = 12_000;
+let client: { id: string; realtime: Realtime } | null = null;
+
+async function ablyClient(id: string): Promise<Realtime> {
+  if (client?.id === id) return client.realtime;
+  const { Realtime } = await import("ably");
+  if (client?.id === id) return client.realtime;
+  client?.realtime.close();
+  const realtime = new Realtime({
+    authUrl: "/api/ably-token",
+    authParams: { clientId: id },
+    clientId: id,
+    echoMessages: false,
+  });
+  client = { id, realtime };
+  return realtime;
+}
+
+/** キーの間違いや回線の問題でつながらないとき、待ち続けずにエラーにする */
+async function waitConnected(realtime: Realtime) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("Ably connection timed out")), CONNECT_TIMEOUT);
+  });
+  try {
+    await Promise.race([realtime.connection.whenState("connected"), timeout]);
+  } catch (e) {
+    if (client?.realtime === realtime) client = null;
+    realtime.close();
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function joinAbly(name: string, me: Member, handlers: Handlers): Promise<Room> {
+  const realtime = await ablyClient(me.id);
+  await waitConnected(realtime);
+  const channel = realtime.channels.get(`itoken:${name}`);
+  let open = true;
+  const refresh = async () => {
+    const list: PresenceMessage[] = await channel.presence.get();
+    if (open) handlers.onMembers(list.map((m) => ({ id: m.clientId, name: String(m.data ?? "") })));
+  };
+  const onPresence = () => void refresh().catch(() => {});
+  await channel.subscribe((m) => {
+    if (open && m.clientId) handlers.onMessage(m.clientId, m.name ?? "", m.data);
+  });
+  await channel.presence.subscribe(onPresence);
+  await channel.presence.enter(me.name);
+  onPresence();
+  return {
+    publish: async (type, data) => {
+      await channel.publish(type, data ?? null);
+    },
+    connected: () => realtime.connection.state === "connected",
+    close() {
+      open = false;
+      channel.unsubscribe();
+      channel.presence.unsubscribe();
+      channel.presence
+        .leave()
+        .then(() => channel.detach())
+        .catch(() => {});
+    },
+  };
+}
+
+type LocalPacket =
+  | { kind: "join" | "here" | "leave"; member: Member }
+  | { kind: "message"; member: Member; type: string; data: unknown };
+
+async function joinLocal(name: string, me: Member, handlers: Handlers): Promise<Room> {
+  const bus = new BroadcastChannel(`itoken:${name}`);
+  const members = new Map([[me.id, me]]);
+  const send = (p: LocalPacket) => bus.postMessage(p);
+  const leave = () => send({ kind: "leave", member: me });
+  bus.onmessage = ({ data: p }: MessageEvent<LocalPacket>) => {
+    if (p.kind === "message") return handlers.onMessage(p.member.id, p.type, p.data);
+    if (p.kind === "leave") members.delete(p.member.id);
+    else members.set(p.member.id, p.member);
+    if (p.kind === "join") send({ kind: "here", member: me });
+    handlers.onMembers([...members.values()]);
+  };
+  addEventListener("pagehide", leave);
+  send({ kind: "join", member: me });
+  return {
+    publish: async (type, data) => send({ kind: "message", member: me, type, data }),
+    connected: () => true,
+    close() {
+      removeEventListener("pagehide", leave);
+      leave();
+      bus.close();
+    },
+  };
+}
+
+export function joinRoom(online: boolean, name: string, me: Member, handlers: Handlers) {
+  return (online ? joinAbly : joinLocal)(name, me, handlers);
+}
