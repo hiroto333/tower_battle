@@ -1,4 +1,4 @@
-import { Rest } from "ably";
+import { createHttpClient } from "@ably/pubsub-server";
 
 // ブラウザに API キーを渡さず、短時間だけ使える接続許可を発行する
 export async function GET(request: Request) {
@@ -10,7 +10,7 @@ export async function GET(request: Request) {
     return Response.json({ error: "invalid clientId" }, { status: 400 });
 
   try {
-    const token = await new Rest({ key }).auth.createTokenRequest({
+    const token = await createHttpClient({ key }).auth.createTokenRequest({
       clientId,
       capability: { "itoken:*": ["publish", "subscribe", "presence"] },
     });

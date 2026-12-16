@@ -1,5 +1,5 @@
 // 通信の土台。ABLY_API_KEY があれば Ably、なければ同じブラウザのタブ同士でつなぐ。
-import type { PresenceMessage, Realtime } from "ably";
+import type { PresenceMessage, PubSubClient } from "@ably/pubsub-device";
 
 export type Member = { id: string; name: string };
 export type Handlers = {
@@ -25,25 +25,34 @@ export async function isOnline(): Promise<boolean> {
 }
 
 const CONNECT_TIMEOUT = 12_000;
-let client: { id: string; realtime: Realtime } | null = null;
+let client: PubSubClient | null = null;
 
-async function ablyClient(id: string): Promise<Realtime> {
-  if (client?.id === id) return client.realtime;
-  const { Realtime } = await import("ably");
-  if (client?.id === id) return client.realtime;
-  client?.realtime.close();
-  const realtime = new Realtime({
+/**
+ * Ably に名乗る端末の ID。月間ユーザー数で数えられるので、毎回作り直さず使い回す。
+ * 対戦での区別には Member.id を使うため、同じ端末のタブ同士でも対戦できる。
+ */
+function deviceId() {
+  const key = "itoken-device";
+  const id = localStorage.getItem(key) ?? createId();
+  localStorage.setItem(key, id);
+  return id;
+}
+
+async function ablyClient(): Promise<PubSubClient> {
+  const { createClient } = await import("@ably/pubsub-device");
+  if (client) return client;
+  const id = deviceId();
+  client = createClient({
     authUrl: "/api/ably-token",
     authParams: { clientId: id },
     clientId: id,
     echoMessages: false,
   });
-  client = { id, realtime };
-  return realtime;
+  return client;
 }
 
 /** キーの間違いや回線の問題でつながらないとき、待ち続けずにエラーにする */
-async function waitConnected(realtime: Realtime) {
+async function waitConnected(realtime: PubSubClient) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error("Ably connection timed out")), CONNECT_TIMEOUT);
@@ -51,7 +60,7 @@ async function waitConnected(realtime: Realtime) {
   try {
     await Promise.race([realtime.connection.whenState("connected"), timeout]);
   } catch (e) {
-    if (client?.realtime === realtime) client = null;
+    if (client === realtime) client = null;
     realtime.close();
     throw e;
   } finally {
@@ -60,24 +69,24 @@ async function waitConnected(realtime: Realtime) {
 }
 
 async function joinAbly(name: string, me: Member, handlers: Handlers): Promise<Room> {
-  const realtime = await ablyClient(me.id);
+  const realtime = await ablyClient();
   await waitConnected(realtime);
   const channel = realtime.channels.get(`itoken:${name}`);
   let open = true;
   const refresh = async () => {
     const list: PresenceMessage[] = await channel.presence.get();
-    if (open) handlers.onMembers(list.map((m) => ({ id: m.clientId, name: String(m.data ?? "") })));
+    if (open) handlers.onMembers(list.map((m) => ({ id: String(m.data?.id), name: String(m.data?.name ?? "") })));
   };
   const onPresence = () => void refresh().catch(() => {});
   await channel.subscribe((m) => {
-    if (open && m.clientId) handlers.onMessage(m.clientId, m.name ?? "", m.data);
+    if (open && m.data?.from) handlers.onMessage(m.data.from, m.name ?? "", m.data.data);
   });
   await channel.presence.subscribe(onPresence);
-  await channel.presence.enter(me.name);
+  await channel.presence.enter(me);
   onPresence();
   return {
     publish: async (type, data) => {
-      await channel.publish(type, data ?? null);
+      await channel.publish(type, { from: me.id, data });
     },
     connected: () => realtime.connection.state === "connected",
     close() {

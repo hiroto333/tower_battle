@@ -36,7 +36,7 @@ http://localhost:3000 を開きます。`ABLY_API_KEY` がなくても、同じ�
 
 ## オンライン対戦を有効にする
 
-1. [Ably](https://ably.com) で無料アカウントとアプリを作り、API キーをコピーします。キーには Publish、Subscribe、Presence の権限が必要です。
+1. [Ably](https://ably.com) で無料アカウントとアプリを作り、API キーをコピーします。キーの権限は「Publish」「Subscribe to messages」「Subscribe to presence」「Enter presence」の 4 つ、Resource restrictions は「None」にします。
 2. `.env.example` を `.env.local` という名前でコピーし、`ABLY_API_KEY=` の後ろに貼ります。
 3. `npm run dev` を起動し直します。
 
