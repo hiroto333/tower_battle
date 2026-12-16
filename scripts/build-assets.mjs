@@ -258,6 +258,43 @@ async function buildSticker(file) {
   };
 }
 
+/**
+ * スタンプを同じ大きさの正方形にそろえる。端の文字などが切れないよう、切り抜かずに全体を収める。
+ * 背景つきの写真は、余白をその写真のぼかしで埋めて角を丸める。
+ */
+async function buildStamp(file) {
+  const size = { width: STAMP_SIZE, height: STAMP_SIZE };
+  const clear = { r: 0, g: 0, b: 0, alpha: 0 };
+  const webp = { quality: 85 };
+  if (/\.gif$/i.test(file))
+    return sharp(file, { animated: true })
+      .resize({ ...size, fit: "contain", background: clear })
+      .webp(webp)
+      .toBuffer();
+
+  const photo = await sharp(file, { density: 200 }).rotate().png().toBuffer();
+  if (!(await sharp(photo).stats()).isOpaque)
+    return sharp(await sharp(photo).trim({ background: clear, threshold: 10 }).toBuffer())
+      .resize({ ...size, fit: "contain", background: clear })
+      .webp(webp)
+      .toBuffer();
+
+  const r = STAMP_SIZE * 0.1;
+  const corner = `<svg width="${STAMP_SIZE}" height="${STAMP_SIZE}"><rect width="100%" height="100%" rx="${r}"/></svg>`;
+  const whole = await sharp(photo).resize({ ...size, fit: "inside" }).toBuffer();
+  const filled = await sharp(photo)
+    .resize({ ...size, fit: "cover" })
+    .blur(14)
+    .composite([{ input: whole }])
+    .png()
+    .toBuffer();
+  return sharp(filled)
+    .ensureAlpha()
+    .composite([{ input: Buffer.from(corner), blend: "dest-in" }])
+    .webp(webp)
+    .toBuffer();
+}
+
 await rm(path.join(ROOT, "public/stickers"), { recursive: true, force: true });
 await rm(path.join(ROOT, "public/audio"), { recursive: true, force: true });
 await rm(path.join(ROOT, "public/stamps"), { recursive: true, force: true });
@@ -300,12 +337,7 @@ for (const n of await list("assets/stamps")) {
     continue;
   }
   try {
-    const animated = /\.gif$/i.test(n);
-    const image = sharp(path.join(ROOT, "assets/stamps", n), animated ? { animated } : { density: 200 });
-    const webp = await (animated ? image : image.rotate())
-      .resize(STAMP_SIZE, STAMP_SIZE, { fit: "inside" })
-      .webp({ quality: 85 })
-      .toBuffer();
+    const webp = await buildStamp(path.join(ROOT, "assets/stamps", n));
     const src = `/stamps/${hash(webp)}.webp`;
     await writeFile(path.join(ROOT, "public", src), webp);
     stamps.push({ name, src, rarity });
