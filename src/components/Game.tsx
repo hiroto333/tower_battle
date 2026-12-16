@@ -5,10 +5,11 @@ import { stickers } from "@/lib/assets";
 import { Match } from "@/lib/match";
 import { findOpponent } from "@/lib/matchmaking";
 import { createId, isOnline, joinRoom, type Member, type Room } from "@/lib/room";
-import { initSound, isMuted, playSound, playTrack, setMuted } from "@/lib/sound";
+import { initSound, playSound, playTrack } from "@/lib/sound";
 import { useDesktop } from "@/lib/useDesktop";
 import Battle from "./Battle";
-import { PlayIcon, SoundIcon } from "./icons";
+import { PlayIcon } from "./icons";
+import SoundControl from "./SoundControl";
 import TitleStage from "./TitleStage";
 
 const NAME_KEY = "itoken-name";
@@ -51,7 +52,6 @@ async function openMatch(online: boolean, matchId: string, me: Member, peer: Mem
 export default function Game() {
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
-  const [muted, setMutedState] = useState(false);
   const [online, setOnline] = useState<boolean | null>(null);
   const [waiting, setWaiting] = useState<{ code: string | null } | null>(null);
   const [match, setMatch] = useState<Match | null>(null);
@@ -65,7 +65,6 @@ export default function Game() {
     const stop = initSound();
     // ブラウザにしかない情報なので、最初の表示のあとで反映する
     /* eslint-disable react-hooks/set-state-in-effect */
-    setMutedState(isMuted());
     setName(localStorage.getItem(NAME_KEY) ?? "");
     const invited = new URLSearchParams(location.search).get("room") ?? "";
     setCode(invited);
@@ -126,19 +125,7 @@ export default function Game() {
     playTrack("title");
   }
 
-  const soundButton = (
-    <button
-      className="round sound"
-      aria-label={muted ? "音を出す" : "音を消す"}
-      title={muted ? "音を出す" : "音を消す"}
-      onClick={() => {
-        setMuted(!muted);
-        setMutedState(!muted);
-      }}
-    >
-      <SoundIcon muted={muted} />
-    </button>
-  );
+  const soundButton = <SoundControl />;
 
   if (match) return <Battle match={match} onExit={exit} soundButton={soundButton} />;
 

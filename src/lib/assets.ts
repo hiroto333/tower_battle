@@ -14,4 +14,4 @@ export type Sticker = {
 export type Track = "title" | "battle" | "result";
 
 export const stickers = data.stickers as Sticker[];
-export const audio = data.audio as Partial<Record<Track, string>>;
+export const audio = data.audio as Partial<Record<Track | "bgm", string>>;

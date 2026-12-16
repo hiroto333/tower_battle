@@ -113,6 +113,7 @@ export default function Battle({ match, onExit, soundButton }: Props) {
       match.rotate(e.deltaY > 0 ? 1 : -1);
     };
     const key = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement) return;
       if (e.target instanceof HTMLButtonElement && (e.key === " " || e.key === "Enter")) return;
       if (e.key === "ArrowLeft") match.moveTo(match.aimX - 0.2);
       else if (e.key === "ArrowRight") match.moveTo(match.aimX + 0.2);
