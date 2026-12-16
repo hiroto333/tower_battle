@@ -157,7 +157,7 @@ export default function Battle({ match, onExit, soundButton }: Props) {
     : !view.online
       ? "再接続しています…"
       : solo
-        ? "ひとり練習"
+        ? "1人で遊ぶ"
         : view.mine
           ? "あなたの番"
           : `${peerName}の番`;

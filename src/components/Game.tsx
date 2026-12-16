@@ -13,6 +13,9 @@ import Gacha from "./Gacha";
 import { PlayIcon, SoundIcon } from "./icons";
 import TitleStage from "./TitleStage";
 
+/** home → versus（だれと対戦するか）→ friend（合言葉）、home → gacha */
+type Screen = "home" | "versus" | "friend" | "gacha";
+
 const NAME_KEY = "itoken-name";
 const JOIN_TIMEOUT = 12_000;
 
@@ -68,8 +71,7 @@ export default function Game() {
   const [waiting, setWaiting] = useState<{ code: string | null } | null>(null);
   const [match, setMatch] = useState<Match | null>(null);
   const [error, setError] = useState("");
-  const [friend, setFriend] = useState(false);
-  const [gacha, setGacha] = useState(false);
+  const [screen, setScreen] = useState<Screen>("home");
   const { coins } = useWallet();
   const desktop = useDesktop();
   const [copied, setCopied] = useState(false);
@@ -83,7 +85,7 @@ export default function Game() {
     setName(localStorage.getItem(NAME_KEY) ?? "");
     const invited = new URLSearchParams(location.search).get("room") ?? "";
     setCode(invited);
-    setFriend(invited !== "");
+    if (invited) setScreen("friend");
     /* eslint-enable react-hooks/set-state-in-effect */
     playTrack("title");
     isOnline().then(setOnline, () => {});
@@ -158,7 +160,7 @@ export default function Game() {
 
   const cleanCode = code.normalize("NFKC").trim().slice(0, 20);
   return (
-    <main className={`title ${desktop ? "desktop" : "mobile"} ${gacha ? "gacha-open" : ""}`}>
+    <main className={`title ${desktop ? "desktop" : "mobile"} ${screen === "gacha" ? "gacha-open" : ""}`}>
       <TitleStage desktop={desktop} />
       <div className="corner">
         {soundButton}
@@ -169,7 +171,7 @@ export default function Game() {
       </div>
 
       <div className="menu">
-        {!gacha && (
+        {screen !== "gacha" && (
           <h1>
             <span>いとけん</span>
             <span>タワーバトル</span>
@@ -200,9 +202,24 @@ export default function Game() {
               やめる
             </button>
           </section>
-        ) : gacha ? (
-          <Gacha onClose={() => setGacha(false)} />
-        ) : friend ? (
+        ) : screen === "gacha" ? (
+          <Gacha onClose={() => setScreen("home")} />
+        ) : screen === "versus" ? (
+          <section className="card">
+            <h2>だれと対戦する？</h2>
+            <button className="choice" onClick={() => start(null)}>
+              だれかと
+              <small>今待っている人と自動でつながる</small>
+            </button>
+            <button className="choice" onClick={() => setScreen("friend")}>
+              友達と
+              <small>同じ合言葉を入れた人とつながる</small>
+            </button>
+            <button className="plain" onClick={() => setScreen("home")}>
+              もどる
+            </button>
+          </section>
+        ) : screen === "friend" ? (
           <form
             className="card"
             onSubmit={(e) => {
@@ -221,7 +238,7 @@ export default function Game() {
             <button className="small" disabled={!cleanCode}>
               部屋に入る
             </button>
-            <button type="button" className="plain" onClick={() => setFriend(false)}>
+            <button type="button" className="plain" onClick={() => setScreen("versus")}>
               もどる
             </button>
           </form>
@@ -231,23 +248,20 @@ export default function Game() {
               なまえ
               <input value={name} maxLength={12} placeholder="名無し" onChange={(e) => setName(e.target.value)} />
             </label>
-            <button className="play" onClick={() => start(null)}>
+            <button className="play" onClick={() => setScreen("versus")}>
               <span>
                 <PlayIcon />
               </span>
-              だれかと対戦
+              対戦
             </button>
             <div className="more">
-              <button className="small" onClick={() => setFriend(true)}>
-                友達と対戦
-              </button>
               <button
                 className="small"
                 onClick={() => setMatch(new Match(stickers, createId(), player(), null, null, practice))}
               >
-                ひとりで練習
+                1人で遊ぶ
               </button>
-              <button className="small wide" onClick={() => setGacha(true)}>
+              <button className="small" onClick={() => setScreen("gacha")}>
                 スタンプガチャ
               </button>
             </div>
