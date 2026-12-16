@@ -68,7 +68,34 @@ async function waitConnected(realtime: PubSubClient) {
   }
 }
 
+/** チャンネルごとの、前の入室が片付くのを待つための印 */
+const occupied = new Map<string, Promise<void>>();
+
+/**
+ * 同じ部屋への入室は 1 つずつ行う。やめた直後に入り直したとき、
+ * 前の退室処理が新しい入室まで取り消してしまうのを防ぐ。
+ */
 async function joinAbly(name: string, me: Member, handlers: Handlers): Promise<Room> {
+  const before = occupied.get(name);
+  let release = () => {};
+  const mine = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  occupied.set(name, mine);
+  const done = () => {
+    if (occupied.get(name) === mine) occupied.delete(name);
+    release();
+  };
+  await before;
+  try {
+    return await enterAbly(name, me, handlers, done);
+  } catch (e) {
+    done();
+    throw e;
+  }
+}
+
+async function enterAbly(name: string, me: Member, handlers: Handlers, onClosed: () => void): Promise<Room> {
   const realtime = await ablyClient();
   await waitConnected(realtime);
   const channel = realtime.channels.get(`itoken:${name}`);
@@ -96,7 +123,8 @@ async function joinAbly(name: string, me: Member, handlers: Handlers): Promise<R
       channel.presence
         .leave()
         .then(() => channel.detach())
-        .catch(() => {});
+        .catch(() => {})
+        .finally(onClosed);
     },
   };
 }
