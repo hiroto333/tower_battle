@@ -260,16 +260,11 @@ await rm(path.join(ROOT, "public/audio"), { recursive: true, force: true });
 for (const d of ["public/stickers", "public/audio", "src/generated"])
   await mkdir(path.join(ROOT, d), { recursive: true });
 
-let dir = "assets/stickers";
+const dir = "assets/stickers";
 const placed = await list(dir);
 for (const n of placed.filter((n) => !IMAGE.test(n)))
   console.warn(`⚠ ${n}: 対応していない形式です（PNG / JPG / WebP にしてください）`);
-let files = placed.filter((n) => IMAGE.test(n));
-if (!files.length) {
-  dir = "assets/sample-stickers";
-  files = (await list(dir)).filter((n) => IMAGE.test(n));
-  console.log("assets/stickers が空なので、仮のステッカーを使います");
-}
+const files = placed.filter((n) => IMAGE.test(n));
 
 const stickers = [];
 for (const n of files) {
@@ -281,7 +276,7 @@ for (const n of files) {
     console.warn(`⚠ ${n}: 読み込めませんでした（${e.message}）`);
   }
 }
-if (!stickers.length) throw new Error("使えるステッカーが 1 枚もありません");
+if (!stickers.length) throw new Error("assets/stickers に使える画像が 1 枚もありません");
 
 const audio = {};
 for (const n of await list("assets/audio")) {
