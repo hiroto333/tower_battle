@@ -43,53 +43,57 @@ export default function Gacha({ onClose }: { onClose: () => void }) {
 
   return (
     <section className="card gacha">
-      <h2>スタンプガチャ</h2>
-      <div className="prize" aria-live="polite">
-        {prize && !rolling ? (
-          <>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={prize.stamp.src} alt="" />
-            <p>
-              <span className={`rarity ${prize.stamp.rarity}`}>{prize.stamp.rarity}</span>
-              {prize.stamp.name}
-              {prize.isNew && <b>はじめて！</b>}
-            </p>
-          </>
-        ) : (
-          <div className={`capsule ${rolling ? "rolling" : ""}`} />
-        )}
+      <div className="gacha-draw">
+        <h2>スタンプガチャ</h2>
+        <div className="prize" aria-live="polite">
+          {prize && !rolling ? (
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={prize.stamp.src} alt="" />
+              <p>
+                <span className={`rarity ${prize.stamp.rarity}`}>{prize.stamp.rarity}</span>
+                {prize.stamp.name}
+                {prize.isNew && <b>はじめて！</b>}
+              </p>
+            </>
+          ) : (
+            <div className={`capsule ${rolling ? "rolling" : ""}`} />
+          )}
+        </div>
+        <button className="big" onClick={roll} disabled={rolling || short}>
+          {GACHA_COST} コインで引く
+        </button>
+        {short && !rolling && <p className="hint">コインが足りません。オンライン対戦をするともらえます。</p>}
+        <p className="hint">
+          {odds()
+            .map(([rarity, chance]) => `${rarity} ${Math.round(chance)}%`)
+            .join("、")}
+        </p>
       </div>
-      <button className="big" onClick={roll} disabled={rolling || short}>
-        {GACHA_COST} コインで引く
-      </button>
-      {short && !rolling && <p className="hint">コインが足りません。オンライン対戦をするともらえます。</p>}
-      <p className="hint">
-        {odds()
-          .map(([rarity, chance]) => `${rarity} ${Math.round(chance)}%`)
-          .join("、")}
-      </p>
 
-      <h3>
-        {stamps.filter((s) => owned(s.name) > 0).length} / {stamps.length} 種類
-      </h3>
-      <ul className="collection">
-        {stamps.map((s) => {
-          const count = owned(s.name);
-          return (
-            <li key={s.name} className={count < 1 ? "unknown" : ""}>
-              {count < 1 ? (
-                <span aria-label="まだ持っていないスタンプ">？</span>
-              ) : (
-                <>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={s.src} alt={s.name} title={s.name} />
-                  {count > 1 && <small>×{count}</small>}
-                </>
-              )}
-            </li>
-          );
-        })}
-      </ul>
+      <div className="gacha-owned">
+        <h3>
+          {stamps.filter((s) => owned(s.name) > 0).length} / {stamps.length} 種類
+        </h3>
+        <ul className="collection">
+          {stamps.map((s) => {
+            const count = owned(s.name);
+            return (
+              <li key={s.name} className={count < 1 ? "unknown" : ""}>
+                {count < 1 ? (
+                  <span aria-label="まだ持っていないスタンプ">？</span>
+                ) : (
+                  <>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={s.src} alt={s.name} title={s.name} />
+                    {count > 1 && <small>×{count}</small>}
+                  </>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </div>
       <button className="plain" onClick={onClose}>
         もどる
       </button>

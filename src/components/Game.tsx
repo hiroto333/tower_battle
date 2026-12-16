@@ -158,7 +158,7 @@ export default function Game() {
 
   const cleanCode = code.normalize("NFKC").trim().slice(0, 20);
   return (
-    <main className={`title ${desktop ? "desktop" : "mobile"}`}>
+    <main className={`title ${desktop ? "desktop" : "mobile"} ${gacha ? "gacha-open" : ""}`}>
       <TitleStage desktop={desktop} />
       <div className="corner">
         {soundButton}
@@ -169,10 +169,12 @@ export default function Game() {
       </div>
 
       <div className="menu">
-        <h1>
-          <span>いとけん</span>
-          <span>タワーバトル</span>
-        </h1>
+        {!gacha && (
+          <h1>
+            <span>いとけん</span>
+            <span>タワーバトル</span>
+          </h1>
+        )}
 
         {waiting ? (
           <section className="card" aria-live="polite">
