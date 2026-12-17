@@ -15,6 +15,7 @@ import { findOpponent } from "@/lib/matchmaking";
 import { fetchRanking, recordSolo } from "@/lib/records";
 import { createId, isOnline, joinRoom, type Member, type Room } from "@/lib/room";
 import { initSound, playSound, playTrack } from "@/lib/sound";
+import { useAutoUpdate } from "@/lib/update";
 import { useDesktop } from "@/lib/useDesktop";
 import {
   claimDailyAsync,
@@ -151,6 +152,8 @@ export default function Game() {
   const [bonus, setBonus] = useState(0);
   const desktop = useDesktop();
   const install = useInstall();
+  // 新しい版が出ていたら、タイトル画面で何もしていないときに読み込み直す
+  useAutoUpdate(!match && !waiting && !brawl && screen === "home");
   const [copied, setCopied] = useState(false);
   const search = useRef<AbortController | null>(null);
   const lobby = useRef<BrawlLobby | null>(null);
