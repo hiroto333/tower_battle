@@ -2,6 +2,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import { stickers } from "@/lib/assets";
+import {
+  joinBrawlLobby,
+  MAX_BRAWL_PLAYERS,
+  MIN_BRAWL_PLAYERS,
+  type BrawlLobby,
+  type BrawlStart,
+} from "@/lib/brawl";
 import { Match, type MatchEvents } from "@/lib/match";
 import { findOpponent } from "@/lib/matchmaking";
 import { createId, isOnline, joinRoom, type Member, type Room } from "@/lib/room";
@@ -14,13 +21,23 @@ import { PlayIcon } from "./icons";
 import SoundControl from "./SoundControl";
 import TitleStage from "./TitleStage";
 
-/** home → versus（だれと対戦するか）→ friend（合言葉）、home → gacha */
-type Screen = "home" | "versus" | "friend" | "gacha";
+/** home → versus（だれと対戦するか）→ friend（1対1合言葉）/ brawl（乱戦合言葉）、home → gacha */
+type Screen = "home" | "versus" | "friend" | "brawl" | "gacha";
+
+type BrawlWaiting = {
+  code: string;
+  me: Member;
+  members: Member[];
+  hostId: string;
+  online: boolean;
+  starting: boolean;
+};
 
 const NAME_KEY = "itoken-name";
 const JOIN_TIMEOUT = 12_000;
+const BRAWL_SETTLE_MS = 2_000;
 
-const online1v1: MatchEvents = {
+const onlineMatchEvents: MatchEvents = {
   onSound: playSound,
   onFinish(result, count) {
     const coins = rewardFor(result, count);
@@ -30,35 +47,62 @@ const online1v1: MatchEvents = {
 };
 const practice: MatchEvents = { onSound: playSound, onFinish: () => 0 };
 
-/** 二人とも専用の部屋に入ったら対戦を始める。相手が来なければ null */
-async function openMatch(online: boolean, matchId: string, me: Member, peer: Member, signal: AbortSignal) {
+/** 参加者が専用の部屋に集まったら対戦を始める。誰も来なければ null */
+async function openMatch(
+  online: boolean,
+  matchId: string,
+  me: Member,
+  players: Member[],
+  signal: AbortSignal,
+) {
   let match: Match | null = null;
   let room: Room | null = null;
   let members: Member[] = [];
   const early: [string, string, unknown][] = [];
-  let arrived = () => {};
+  const otherIds = new Set(players.filter((p) => p.id !== me.id).map((p) => p.id));
+  const seen = new Set<string>();
+  let resolveReady: (ok: boolean) => void = () => {};
+  let settleTimer: ReturnType<typeof setTimeout> | undefined;
+  let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+
   const ready = new Promise<boolean>((resolve) => {
-    arrived = () => resolve(true);
-    setTimeout(() => resolve(false), JOIN_TIMEOUT);
+    resolveReady = resolve;
+    timeoutTimer = setTimeout(() => resolve(seen.size > 0), JOIN_TIMEOUT);
     signal.addEventListener("abort", () => resolve(false), { once: true });
   });
+
+  const markSeen = (id: string) => {
+    if (!otherIds.has(id)) return;
+    seen.add(id);
+    if (seen.size >= otherIds.size) {
+      resolveReady(true);
+    } else if (!settleTimer && otherIds.size > 1) {
+      // 3 人以上の乱戦は誰か 1 人でも揃ったら少し待ってから開始する
+      settleTimer = setTimeout(() => resolveReady(true), BRAWL_SETTLE_MS);
+    }
+  };
+
   room = await joinRoom(online, `match-${matchId}`, me, {
     onMembers(list) {
       members = list;
       match?.onMembers(list);
-      if (list.some((m) => m.id === peer.id)) arrived();
+      for (const m of list) markSeen(m.id);
     },
     onMessage(from, type, data) {
       if (match) return match.receive(from, type, data);
       early.push([from, type, data]);
-      if (from === peer.id) arrived();
+      markSeen(from);
     },
   });
-  if (!(await ready) || signal.aborted) {
+
+  const ok = await ready;
+  clearTimeout(settleTimer);
+  clearTimeout(timeoutTimer);
+  if (!ok || signal.aborted) {
     room.close();
     return null;
   }
-  match = new Match(stickers, matchId, me, peer, room, online1v1);
+  match = new Match(stickers, matchId, me, players, room, onlineMatchEvents);
   match.onMembers(members);
   for (const m of early) match.receive(...m);
   return match;
@@ -69,6 +113,7 @@ export default function Game() {
   const [code, setCode] = useState("");
   const [online, setOnline] = useState<boolean | null>(null);
   const [waiting, setWaiting] = useState<{ code: string | null } | null>(null);
+  const [brawl, setBrawl] = useState<BrawlWaiting | null>(null);
   const [match, setMatch] = useState<Match | null>(null);
   const [error, setError] = useState("");
   const [screen, setScreen] = useState<Screen>("home");
@@ -77,21 +122,30 @@ export default function Game() {
   const desktop = useDesktop();
   const [copied, setCopied] = useState(false);
   const search = useRef<AbortController | null>(null);
+  const lobby = useRef<BrawlLobby | null>(null);
 
   useEffect(() => {
     const stop = initSound();
     // ブラウザにしかない情報なので、最初の表示のあとで反映する
     /* eslint-disable react-hooks/set-state-in-effect */
     setName(localStorage.getItem(NAME_KEY) ?? "");
-    const invited = new URLSearchParams(location.search).get("room") ?? "";
-    setCode(invited);
-    if (invited) setScreen("friend");
+    const params = new URLSearchParams(location.search);
+    const invitedBrawl = params.get("brawl") ?? "";
+    const invitedRoom = params.get("room") ?? "";
+    if (invitedBrawl) {
+      setCode(invitedBrawl);
+      setScreen("brawl");
+    } else if (invitedRoom) {
+      setCode(invitedRoom);
+      setScreen("friend");
+    }
     /* eslint-enable react-hooks/set-state-in-effect */
     playTrack("title");
     isOnline().then(setOnline, () => {});
     return () => {
       stop();
       search.current?.abort();
+      lobby.current?.close();
     };
   }, []);
 
@@ -120,6 +174,9 @@ export default function Game() {
 
   async function start(roomCode: string | null) {
     search.current?.abort();
+    lobby.current?.close();
+    lobby.current = null;
+    setBrawl(null);
     const controller = new AbortController();
     search.current = controller;
     const { signal } = controller;
@@ -133,7 +190,7 @@ export default function Game() {
       const pool = roomCode ? `code-${encodeURIComponent(roomCode)}` : "lobby";
       while (!signal.aborted) {
         const { matchId, peer } = await findOpponent(useAbly, pool, me, signal);
-        const found = await openMatch(useAbly, matchId, me, peer, signal);
+        const found = await openMatch(useAbly, matchId, me, [me, peer], signal);
         if (!found) continue;
         setMatch(found);
         setWaiting(null);
@@ -148,9 +205,103 @@ export default function Game() {
     }
   }
 
+  async function launchBrawl(useAbly: boolean, me: Member, payload: BrawlStart, signal: AbortSignal) {
+    lobby.current?.close();
+    lobby.current = null;
+    setBrawl((prev) => (prev ? { ...prev, starting: true } : prev));
+    try {
+      const found = await openMatch(useAbly, payload.matchId, me, payload.players, signal);
+      if (signal.aborted) return;
+      if (!found) {
+        setBrawl(null);
+        setError("対戦部屋に入れませんでした。もう一度試してください");
+        return;
+      }
+      setMatch(found);
+      setBrawl(null);
+    } catch (e) {
+      if (signal.aborted) return;
+      console.error(e);
+      setBrawl(null);
+      setError("通信サーバーに接続できませんでした。少し待ってからもう一度試してください");
+    }
+  }
+
+  async function enterBrawl(roomCode: string) {
+    search.current?.abort();
+    lobby.current?.close();
+    lobby.current = null;
+    const controller = new AbortController();
+    search.current = controller;
+    const { signal } = controller;
+    setError("");
+    setCopied(false);
+    const me = player();
+    setBrawl({ code: roomCode, me, members: [me], hostId: me.id, online: false, starting: false });
+    try {
+      const useAbly = await isOnline();
+      if (signal.aborted) return;
+      setOnline(useAbly);
+      setBrawl((prev) => (prev ? { ...prev, online: useAbly } : prev));
+
+      const joined = await joinBrawlLobby(useAbly, roomCode, me, {
+        onMembers(members, hostId, full) {
+          if (signal.aborted) return;
+          if (full) {
+            controller.abort();
+            lobby.current?.close();
+            lobby.current = null;
+            setBrawl(null);
+            setError(`この部屋は満員です（最大 ${MAX_BRAWL_PLAYERS} 人）`);
+            return;
+          }
+          setBrawl((prev) => (prev ? { ...prev, members, hostId } : prev));
+        },
+        onStart(payload) {
+          if (signal.aborted) return;
+          void launchBrawl(useAbly, me, payload, signal);
+        },
+      });
+      if (signal.aborted) {
+        joined.close();
+        return;
+      }
+      lobby.current = joined;
+    } catch (e) {
+      if (signal.aborted) return;
+      console.error(e);
+      controller.abort();
+      setBrawl(null);
+      setError("通信サーバーに接続できませんでした。少し待ってからもう一度試してください");
+    }
+  }
+
+  async function startBrawlMatch() {
+    if (!brawl || !lobby.current || brawl.starting) return;
+    const controller = search.current;
+    if (!controller || controller.signal.aborted) return;
+    setBrawl((prev) => (prev ? { ...prev, starting: true } : prev));
+    try {
+      const payload = await lobby.current.start();
+      if (!payload) {
+        setBrawl((prev) => (prev ? { ...prev, starting: false } : prev));
+        return;
+      }
+      await launchBrawl(brawl.online, brawl.me, payload, controller.signal);
+    } catch (e) {
+      if (controller.signal.aborted) return;
+      console.error(e);
+      setBrawl(null);
+      setError("対戦を開始できませんでした。もう一度試してください");
+    }
+  }
+
   function cancel() {
     search.current?.abort();
+    lobby.current?.close();
+    lobby.current = null;
     setWaiting(null);
+    setBrawl(null);
   }
 
   function exit() {
@@ -159,11 +310,22 @@ export default function Game() {
     playTrack("title");
   }
 
+  async function copyInvite(param: "room" | "brawl", roomCode: string) {
+    const url = `${location.origin}/?${param}=${encodeURIComponent(roomCode)}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+    } catch {
+      prompt("このリンクを相手に送ってください", url);
+    }
+  }
+
   const soundButton = <SoundControl />;
 
   if (match) return <Battle match={match} onExit={exit} soundButton={soundButton} />;
 
   const cleanCode = code.normalize("NFKC").trim().slice(0, 20);
+  const isBrawlHost = brawl !== null && brawl.hostId === brawl.me.id;
   return (
     <main className={`title ${desktop ? "desktop" : "mobile"} ${screen === "gacha" ? "gacha-open" : ""}`}>
       <TitleStage desktop={desktop} />
@@ -190,23 +352,53 @@ export default function Game() {
           </h1>
         )}
 
-        {waiting ? (
+        {brawl ? (
+          <section className="card brawl-lobby" aria-live="polite">
+            <div className="brawl-head">
+              <h2>合言葉「{brawl.code}」</h2>
+              <span className="brawl-count">
+                {brawl.members.length} / {MAX_BRAWL_PLAYERS} 人
+              </span>
+            </div>
+            <ul className="brawl-roster">
+              {brawl.members.map((m) => (
+                <li key={m.id} className={m.id === brawl.me.id ? "me" : ""}>
+                  <span>{m.name}</span>
+                  {m.id === brawl.hostId && <b className="badge host">ホスト</b>}
+                  {m.id === brawl.me.id && <b className="badge">あなた</b>}
+                </li>
+              ))}
+            </ul>
+            <button className="small" onClick={() => copyInvite("brawl", brawl.code)}>
+              {copied ? "コピーしました" : "招待リンクをコピー"}
+            </button>
+            {isBrawlHost ? (
+              <button
+                className="big brawl-start"
+                disabled={brawl.starting || brawl.members.length < MIN_BRAWL_PLAYERS}
+                onClick={startBrawlMatch}
+              >
+                {brawl.starting
+                  ? "準備しています…"
+                  : brawl.members.length < MIN_BRAWL_PLAYERS
+                    ? `あと ${MIN_BRAWL_PLAYERS - brawl.members.length} 人待っています`
+                    : `${brawl.members.length} 人で対戦を始める`}
+              </button>
+            ) : (
+              <p className="hint">
+                {brawl.starting ? "対戦を始めています…" : "ホストが開始するのを待っています…"}
+              </p>
+            )}
+            <button className="plain" onClick={cancel}>
+              やめる
+            </button>
+          </section>
+        ) : waiting ? (
           <section className="card" aria-live="polite">
             <h2>{waiting.code ? `合言葉「${waiting.code}」で待っています` : "対戦相手を探しています"}</h2>
             <p>{waiting.code ? "相手が同じ合言葉を入れると始まります。" : "見つかるとすぐに始まります。"}</p>
             {waiting.code && (
-              <button
-                className="small"
-                onClick={async () => {
-                  const url = `${location.origin}/?room=${encodeURIComponent(waiting.code!)}`;
-                  try {
-                    await navigator.clipboard.writeText(url);
-                    setCopied(true);
-                  } catch {
-                    prompt("このリンクを相手に送ってください", url);
-                  }
-                }}
-              >
+              <button className="small" onClick={() => copyInvite("room", waiting.code!)}>
                 {copied ? "コピーしました" : "招待リンクをコピー"}
               </button>
             )}
@@ -224,21 +416,28 @@ export default function Game() {
               <small>今待っている人と自動でつながる</small>
             </button>
             <button className="choice" onClick={() => setScreen("friend")}>
-              友達と
+              友達と（1対1）
               <small>同じ合言葉を入れた人とつながる</small>
+            </button>
+            <button className="choice" onClick={() => setScreen("brawl")}>
+              みんなで乱戦（最大 {MAX_BRAWL_PLAYERS} 人）
+              <small>同じ合言葉の部屋に集まって対戦</small>
             </button>
             <button className="plain" onClick={() => setScreen("home")}>
               もどる
             </button>
           </section>
-        ) : screen === "friend" ? (
+        ) : screen === "friend" || screen === "brawl" ? (
           <form
             className="card"
             onSubmit={(e) => {
               e.preventDefault();
-              if (cleanCode) void start(cleanCode);
+              if (!cleanCode) return;
+              if (screen === "brawl") void enterBrawl(cleanCode);
+              else void start(cleanCode);
             }}
           >
+            <h2>{screen === "brawl" ? `みんなで乱戦（最大 ${MAX_BRAWL_PLAYERS} 人）` : "友達と対戦"}</h2>
             <label>
               なまえ
               <input value={name} maxLength={12} placeholder="名無し" onChange={(e) => setName(e.target.value)} />
@@ -269,7 +468,7 @@ export default function Game() {
             <div className="more">
               <button
                 className="small"
-                onClick={() => setMatch(new Match(stickers, createId(), player(), null, null, practice))}
+                onClick={() => setMatch(new Match(stickers, createId(), player(), [], null, practice))}
               >
                 1人で遊ぶ
               </button>
