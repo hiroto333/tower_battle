@@ -1,9 +1,16 @@
 import { useSyncExternalStore } from "react";
 import { stamps, type Stamp } from "./assets";
 import type { Result } from "./match";
-import { DAILY_COINS, FIRST_COINS, GACHA_COST, odds, rewardFor } from "./wallet-rules";
+import {
+  DAILY_COINS,
+  FIRST_COINS,
+  GACHA_COST,
+  odds,
+  rewardFor,
+  soloRewardFor,
+} from "./wallet-rules";
 
-export { DAILY_COINS, FIRST_COINS, GACHA_COST, odds, rewardFor };
+export { DAILY_COINS, FIRST_COINS, GACHA_COST, odds, rewardFor, soloRewardFor };
 
 /** 持っているコインと、スタンプ名ごとの枚数、最後に毎日のコインをもらった日。各自のブラウザに保存する */
 export type Wallet = { coins: number; stamps: Record<string, number>; day?: string };
@@ -197,6 +204,27 @@ export function earnMatchReward(result: Result, count: number): number {
       method: "POST",
       headers: authHeaders(),
       body: JSON.stringify({ result, count }),
+      cache: "no-store",
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { snapshot?: PlayerSnapshot } | null) => {
+        if (data?.snapshot) applySnapshot(data.snapshot);
+      })
+      .catch(() => {});
+  }
+  return coins;
+}
+
+/** 「1人で遊ぶ」が終わったときのコインをすぐ反映し、DB 接続時はサーバーにも保存する */
+export function earnSoloReward(count: number): number {
+  const coins = soloRewardFor(count);
+  if (coins <= 0) return 0;
+  earn(coins);
+  if (accountState.status === "synced" && localStorage.getItem(TOKEN_KEY)) {
+    void fetch("/api/player/solo", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ count }),
       cache: "no-store",
     })
       .then((res) => (res.ok ? res.json() : null))

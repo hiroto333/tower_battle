@@ -442,6 +442,7 @@ function ResultPanel({ match, view, onExit, stampButton }: ResultProps) {
             </span>
           </p>
         )}
+        {solo && view.reward === 0 && <p className="solo-coins">積んだ数だけコインがもらえます</p>}
         {!solo && !brawl && view.rematch.peer && !view.rematch.mine && <p>相手が再戦を希望しています</p>}
         {brawl && canRematch && view.rematch.ready > 0 && (
           <p>
