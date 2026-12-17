@@ -10,13 +10,21 @@ import {
   type BrawlStart,
 } from "@/lib/brawl";
 import { Match, type MatchEvents } from "@/lib/match";
-import { promptInstall, useInstall } from "@/lib/install";
+import { isStandalone, promptInstall, useInstall } from "@/lib/install";
 import { findOpponent } from "@/lib/matchmaking";
-import { recordSolo } from "@/lib/records";
+import { fetchRanking, recordSolo } from "@/lib/records";
 import { createId, isOnline, joinRoom, type Member, type Room } from "@/lib/room";
 import { initSound, playSound, playTrack } from "@/lib/sound";
 import { useDesktop } from "@/lib/useDesktop";
-import { claimDailyAsync, earnMatchReward, initAccount, LOADING, saveName, useWallet } from "@/lib/wallet";
+import {
+  claimDailyAsync,
+  earnMatchReward,
+  initAccount,
+  isFreshBrowser,
+  LOADING,
+  saveName,
+  useWallet,
+} from "@/lib/wallet";
 import AccountPanel from "./AccountPanel";
 import Battle from "./Battle";
 import Gacha from "./Gacha";
@@ -25,9 +33,19 @@ import Ranking from "./Ranking";
 import { PlayIcon } from "./icons";
 import SoundControl from "./SoundControl";
 import TitleStage from "./TitleStage";
+import Welcome from "./Welcome";
 
-/** home → versus（だれと対戦するか）→ friend（1対1合言葉）/ brawl（乱戦合言葉）、home → gacha / ranking / account / install */
-type Screen = "home" | "versus" | "friend" | "brawl" | "gacha" | "ranking" | "account" | "install";
+/** home → versus（だれと対戦するか）→ friend（1対1合言葉）/ brawl（乱戦合言葉）、home → gacha / ranking / account / install、ホーム画面から初めて開いたら welcome */
+type Screen =
+  | "home"
+  | "versus"
+  | "friend"
+  | "brawl"
+  | "gacha"
+  | "ranking"
+  | "account"
+  | "install"
+  | "welcome";
 
 type BrawlWaiting = {
   code: string;
@@ -39,6 +57,8 @@ type BrawlWaiting = {
 };
 
 const NAME_KEY = "itoken-name";
+/** ホーム画面から初めて開いたときの引き継ぎの案内を、もう見たか */
+const WELCOME_KEY = "itoken-welcome-done";
 const JOIN_TIMEOUT = 12_000;
 const BRAWL_SETTLE_MS = 2_000;
 
@@ -152,7 +172,13 @@ export default function Game() {
     /* eslint-enable react-hooks/set-state-in-effect */
     playTrack("title");
     isOnline().then(setOnline, () => {});
-    void initAccount((syncedName) => setName(syncedName));
+    const fresh = isFreshBrowser();
+    void initAccount((syncedName) => setName(syncedName)).then((info) => {
+      // ホーム画面のアイコンから初めて開いたら、ブラウザのデータを引き継げることを伝える
+      if (!fresh || !isStandalone() || info.status !== "synced") return;
+      if (localStorage.getItem(WELCOME_KEY) || invitedBrawl || invitedRoom) return;
+      setScreen((s) => (s === "home" ? "welcome" : s));
+    });
     return () => {
       stop();
       search.current?.abort();
@@ -317,6 +343,12 @@ export default function Game() {
     setScreen("install");
   }
 
+  /** 引き継いだら名前を入れ替え、自分の最高記録もサーバーから写しておく */
+  function afterTransfer(nextName: string) {
+    setName(nextName);
+    void fetchRanking();
+  }
+
   function playSolo() {
     setMatch(new Match(stickers, createId(), player(), [], null, practice));
   }
@@ -438,9 +470,14 @@ export default function Game() {
         ) : screen === "install" && install.platform ? (
           <InstallGuide platform={install.platform} onClose={() => setScreen("home")} />
         ) : screen === "account" ? (
-          <AccountPanel
-            onClose={() => setScreen("home")}
-            onTransferred={(nextName) => setName(nextName)}
+          <AccountPanel onClose={() => setScreen("home")} onTransferred={afterTransfer} />
+        ) : screen === "welcome" ? (
+          <Welcome
+            onTransferred={afterTransfer}
+            onDone={() => {
+              localStorage.setItem(WELCOME_KEY, "1");
+              setScreen("home");
+            }}
           />
         ) : screen === "versus" ? (
           <section className="card">
