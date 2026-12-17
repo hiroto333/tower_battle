@@ -49,6 +49,12 @@ http://localhost:3000 を開きます。`ABLY_API_KEY` がなくても、同じ�
 
 Supabase を設定すると、名前・コイン・所持スタンプがデータベースに保存され、タイトル画面の「データ引き継ぎ」から別端末と共有できます（未設定時は各自のブラウザに保存されます）。
 
+## ランキング
+
+「1人で遊ぶ」で積めた数の自己ベストを記録し、タイトルの「ランキング」で上位 20 人と自分の順位を見られます。同じ数なら高いほうが上です。自己ベストはデータベースがなくても見られますが、みんなのランキングには Supabase が必要です。
+
+記録は各自の端末から送るので、書き換えられる可能性があります。景品とは結びつけないでください。
+
 ## BGM を入れる
 
 `assets/audio/` に次の名前で入れ、`npm run dev` を起動し直します。形式は mp3 / m4a / ogg / wav です。
@@ -74,6 +80,8 @@ Supabase を設定すると、名前・コイン・所持スタンプがデー�
 2. 左メニューの「SQL Editor」を開き、`supabase/schema.sql` の内容を貼り付けて実行（Run）します。
 3. 「Project Settings → API」から **Project URL** と **`service_role` キー（secret）** をコピーします。
 4. `.env.local` に `SUPABASE_URL=` と `SUPABASE_SERVICE_ROLE_KEY=` を設定し、`npm run dev` を起動し直します（`NEXT_PUBLIC_` は付けないでください）。
+
+`supabase/schema.sql` に列やテーブルが増えたとき（ランキングを足したときなど）は、もう一度 SQL Editor で全体を実行します。何度実行しても、今のデータは消えません。
 
 ## Vercel にデプロイする
 

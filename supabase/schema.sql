@@ -36,3 +36,11 @@ alter table public.player_stamps enable row level security;
 
 grant usage on schema public to service_role;
 grant all on table public.players, public.player_tokens, public.player_stamps to service_role;
+
+-- 「1人で遊ぶ」の最高記録（ランキング用）。積めた数が多い順、同じなら高い順に並べる
+alter table public.players add column if not exists best_count integer not null default 0 check (best_count >= 0);
+alter table public.players add column if not exists best_height real not null default 0 check (best_height >= 0);
+alter table public.players add column if not exists best_at timestamptz;
+
+create index if not exists players_best_idx
+  on public.players (best_count desc, best_height desc, best_at);
