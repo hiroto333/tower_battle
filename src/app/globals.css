@@ -377,6 +377,13 @@ input:focus-visible {
   background: #e6f4fa;
 }
 
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
 .account-link {
   min-height: 40px;
   padding: 6px 18px;
@@ -404,6 +411,31 @@ input:focus-visible {
 .transfer-form {
   display: grid;
   gap: 10px;
+}
+
+/* ---------- ホーム画面に追加 ---------- */
+.install-guide ol {
+  display: grid;
+  gap: 10px;
+  padding-left: 1.6em;
+  line-height: 1.6;
+}
+
+.install-guide li::marker {
+  color: var(--pink-text);
+  font-weight: 700;
+}
+
+.install-guide .icon {
+  width: 1.4em;
+  height: 1.4em;
+  margin: 0 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: #e6f4fa;
+  color: #0a84ff;
+  vertical-align: -0.4em;
+  stroke-width: 4;
 }
 
 /* ---------- ランキング ---------- */

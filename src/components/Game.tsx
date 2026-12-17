@@ -10,6 +10,7 @@ import {
   type BrawlStart,
 } from "@/lib/brawl";
 import { Match, type MatchEvents } from "@/lib/match";
+import { promptInstall, useInstall } from "@/lib/install";
 import { findOpponent } from "@/lib/matchmaking";
 import { recordSolo } from "@/lib/records";
 import { createId, isOnline, joinRoom, type Member, type Room } from "@/lib/room";
@@ -19,13 +20,14 @@ import { claimDailyAsync, earnMatchReward, initAccount, LOADING, saveName, useWa
 import AccountPanel from "./AccountPanel";
 import Battle from "./Battle";
 import Gacha from "./Gacha";
+import InstallGuide from "./InstallGuide";
 import Ranking from "./Ranking";
 import { PlayIcon } from "./icons";
 import SoundControl from "./SoundControl";
 import TitleStage from "./TitleStage";
 
-/** home → versus（だれと対戦するか）→ friend（1対1合言葉）/ brawl（乱戦合言葉）、home → gacha / ranking / account */
-type Screen = "home" | "versus" | "friend" | "brawl" | "gacha" | "ranking" | "account";
+/** home → versus（だれと対戦するか）→ friend（1対1合言葉）/ brawl（乱戦合言葉）、home → gacha / ranking / account / install */
+type Screen = "home" | "versus" | "friend" | "brawl" | "gacha" | "ranking" | "account" | "install";
 
 type BrawlWaiting = {
   code: string;
@@ -127,6 +129,7 @@ export default function Game() {
   const wallet = useWallet();
   const [bonus, setBonus] = useState(0);
   const desktop = useDesktop();
+  const install = useInstall();
   const [copied, setCopied] = useState(false);
   const search = useRef<AbortController | null>(null);
   const lobby = useRef<BrawlLobby | null>(null);
@@ -308,6 +311,12 @@ export default function Game() {
     }
   }
 
+  /** Android でインストール画面を出せるならそれを出し、出せなければ手順を見せる */
+  async function addToHome() {
+    if (install.canPrompt && (await promptInstall())) return;
+    setScreen("install");
+  }
+
   function playSolo() {
     setMatch(new Match(stickers, createId(), player(), [], null, practice));
   }
@@ -426,6 +435,8 @@ export default function Game() {
           <Gacha onClose={() => setScreen("home")} />
         ) : screen === "ranking" ? (
           <Ranking onClose={() => setScreen("home")} onPlay={playSolo} />
+        ) : screen === "install" && install.platform ? (
+          <InstallGuide platform={install.platform} onClose={() => setScreen("home")} />
         ) : screen === "account" ? (
           <AccountPanel
             onClose={() => setScreen("home")}
@@ -505,9 +516,16 @@ export default function Game() {
                 ランキング
               </button>
             </div>
-            <button className="plain account-link" onClick={() => setScreen("account")}>
-              データ引き継ぎ
-            </button>
+            <div className="links">
+              <button className="plain account-link" onClick={() => setScreen("account")}>
+                データ引き継ぎ
+              </button>
+              {install.platform && (
+                <button className="plain account-link" onClick={addToHome}>
+                  ホーム画面に追加
+                </button>
+              )}
+            </div>
           </section>
         )}
         {error && (
