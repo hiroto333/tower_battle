@@ -359,6 +359,10 @@ input:focus-visible {
   white-space: nowrap;
 }
 
+.more .wide {
+  grid-column: 1 / -1;
+}
+
 .card {
   display: grid;
   gap: 14px;
@@ -400,6 +404,109 @@ input:focus-visible {
 .transfer-form {
   display: grid;
   gap: 10px;
+}
+
+/* ---------- ランキング ---------- */
+.my-best {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 12px 16px;
+  border-radius: 16px;
+  background: #fff3cf;
+  font-variant-numeric: tabular-nums;
+}
+
+.my-best-label {
+  flex-basis: 100%;
+  font-size: 13px;
+}
+
+.my-best strong {
+  font-size: 30px;
+  line-height: 1.1;
+}
+
+.my-best small {
+  font-size: 14px;
+}
+
+.my-best b {
+  margin-left: auto;
+  color: var(--pink-text);
+  font-size: 20px;
+}
+
+.ranking-list {
+  display: grid;
+  gap: 4px;
+  /* カード全体が画面に収まるよう、リストだけを縮めてスクロールさせる */
+  max-height: max(140px, calc(100dvh - 490px));
+  margin: 0 -6px;
+  padding: 0 6px;
+  overflow-y: auto;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.ranking-list li {
+  display: grid;
+  grid-template-columns: 34px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 4px 10px 4px 6px;
+  border-radius: 12px;
+  background: #f1f8fb;
+}
+
+.ranking-list li.me {
+  background: #ffe1ee;
+  outline: 3px solid var(--pink);
+  outline-offset: -3px;
+}
+
+.ranking-list .rank {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  font-size: 15px;
+}
+
+.ranking-list [data-rank="1"] .rank {
+  background: var(--sun);
+}
+
+.ranking-list [data-rank="2"] .rank {
+  background: #d9e2e8;
+}
+
+.ranking-list [data-rank="3"] .rank {
+  background: #f0c08f;
+}
+
+.ranking-list .who {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ranking-list .score {
+  font-size: 18px;
+  line-height: 1.15;
+  text-align: right;
+}
+
+.ranking-list .score small {
+  font-size: 12px;
+}
+
+.ranking-list .height {
+  display: block;
+  color: #5b7d90;
 }
 
 h2 {
