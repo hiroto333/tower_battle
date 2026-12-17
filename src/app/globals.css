@@ -373,6 +373,35 @@ input:focus-visible {
   background: #e6f4fa;
 }
 
+.account-link {
+  min-height: 40px;
+  padding: 6px 18px;
+  font-size: 14px;
+}
+
+.transfer-box {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 14px;
+  border-radius: 16px;
+  background: #fff3cf;
+}
+
+.transfer-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--ink);
+  user-select: all;
+}
+
+.transfer-form {
+  display: grid;
+  gap: 10px;
+}
+
 h2 {
   font-size: 21px;
   line-height: 1.45;

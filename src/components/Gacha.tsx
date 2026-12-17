@@ -3,13 +3,15 @@
 import { useEffect, useRef, useState } from "react";
 import { stamps, type Stamp } from "@/lib/assets";
 import { playSound } from "@/lib/sound";
-import { GACHA_COST, odds, pull, useWallet } from "@/lib/wallet";
+import { GACHA_COST, odds, pullAsync, useWallet } from "@/lib/wallet";
 
 const SHAKE_MS = 900;
 
 export default function Gacha({ onClose }: { onClose: () => void }) {
   const wallet = useWallet();
   const [rolling, setRolling] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
   const [prize, setPrize] = useState<{ stamp: Stamp; isNew: boolean } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -25,16 +27,25 @@ export default function Gacha({ onClose }: { onClose: () => void }) {
       </section>
     );
 
-  const roll = () => {
-    const result = pull();
-    if (!result) return;
-    setPrize(result);
-    setRolling(true);
-    playSound("rotate");
-    timer.current = setTimeout(() => {
-      setRolling(false);
-      playSound("gacha");
-    }, SHAKE_MS);
+  const roll = async () => {
+    if (rolling || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await pullAsync();
+      if (!result) return;
+      setPrize(result);
+      setRolling(true);
+      playSound("rotate");
+      timer.current = setTimeout(() => {
+        setRolling(false);
+        playSound("gacha");
+      }, SHAKE_MS);
+    } catch {
+      setError("通信に失敗しました。少し待ってからもう一度試してください");
+    } finally {
+      setBusy(false);
+    }
   };
   // 演出が終わるまでは、当たったスタンプを一覧に出さない
   const owned = (name: string) =>
@@ -60,10 +71,17 @@ export default function Gacha({ onClose }: { onClose: () => void }) {
             <div className={`capsule ${rolling ? "rolling" : ""}`} />
           )}
         </div>
-        <button className="big" onClick={roll} disabled={rolling || short}>
-          {GACHA_COST} コインで引く
+        <button className="big" onClick={roll} disabled={rolling || busy || short}>
+          {busy ? "通信中…" : `${GACHA_COST} コインで引く`}
         </button>
-        {short && !rolling && <p className="hint">コインが足りません。オンライン対戦をするともらえます。</p>}
+        {error && (
+          <p className="note" role="alert">
+            {error}
+          </p>
+        )}
+        {short && !rolling && !busy && (
+          <p className="hint">コインが足りません。オンライン対戦をするともらえます。</p>
+        )}
         <p className="hint">
           {odds()
             .map(([rarity, chance]) => `${rarity} ${Math.round(chance)}%`)

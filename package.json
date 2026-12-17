@@ -14,6 +14,7 @@
   "dependencies": {
     "@ably/pubsub-device": "^3.4.0",
     "@ably/pubsub-server": "^3.4.0",
+    "@supabase/supabase-js": "^2.120.1",
     "next": "16.5.2",
     "planck": "^1.4.2",
     "react": "19.3.1",
