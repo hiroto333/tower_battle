@@ -14,6 +14,8 @@ export type Wallet = { coins: number; stamps: Record<string, number> };
 
 const KEY = "itoken-wallet";
 const INITIAL: Wallet = { coins: FIRST_COINS, stamps: {} };
+/** 保存先を読み終わるまでの仮の値。枚数として表示しない */
+export const LOADING: Wallet = { coins: 0, stamps: {} };
 const listeners = new Set<() => void>();
 let cache: { raw: string | null; wallet: Wallet } = { raw: null, wallet: INITIAL };
 
@@ -51,7 +53,7 @@ function subscribe(onChange: () => void) {
   };
 }
 
-export const useWallet = () => useSyncExternalStore(subscribe, read, () => INITIAL);
+export const useWallet = () => useSyncExternalStore(subscribe, read, () => LOADING);
 
 export function earn(coins: number) {
   if (coins <= 0) return;
