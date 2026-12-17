@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { stickers } from "@/lib/assets";
+import { stamps, stickers } from "@/lib/assets";
 import type { Match, View } from "@/lib/match";
 import { radiusOf } from "@/lib/physics";
 import { fitCanvas, loadImages, Renderer } from "@/lib/render";
 import { playTrack } from "@/lib/sound";
 import { useDesktop } from "@/lib/useDesktop";
-import { ExitIcon, RotateIcon } from "./icons";
+import { useWallet } from "@/lib/wallet";
+import { ExitIcon, RotateIcon, StampIcon } from "./icons";
 
 const REASON = {
   fell: { win: "相手のターンで落ちました", lose: "あなたのターンで落ちました" },
@@ -25,6 +26,7 @@ export default function Battle({ match, onExit, soundButton }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [view, setView] = useState<View>(() => match.view());
   const [error, setError] = useState(false);
+  const [picking, setPicking] = useState(false);
   const desktop = useDesktop();
   const desktopRef = useRef(desktop);
   useEffect(() => {
@@ -156,7 +158,7 @@ export default function Battle({ match, onExit, soundButton }: Props) {
     : !view.online
       ? "再接続しています…"
       : solo
-        ? "ひとり練習"
+        ? "1人で遊ぶ"
         : view.mine
           ? "あなたの番"
           : `${peerName}の番`;
@@ -174,6 +176,17 @@ export default function Battle({ match, onExit, soundButton }: Props) {
     >
       回転
       <RotateIcon />
+    </button>
+  );
+  const stampButton = !solo && stamps.length > 0 && (
+    <button
+      className="round stamp-button"
+      aria-label="スタンプを送る"
+      title="スタンプ"
+      aria-expanded={picking}
+      onClick={() => setPicking(!picking)}
+    >
+      <StampIcon />
     </button>
   );
   const quit = (
@@ -245,6 +258,7 @@ export default function Battle({ match, onExit, soundButton }: Props) {
           <div className="corner">
             {quit}
             {soundButton}
+            {stampButton}
           </div>
         </>
       ) : (
@@ -262,6 +276,7 @@ export default function Battle({ match, onExit, soundButton }: Props) {
           {!over && (
             <div className="controls">
               {quit}
+              {stampButton}
               {soundButton}
               {rotate}
             </div>
@@ -280,12 +295,75 @@ export default function Battle({ match, onExit, soundButton }: Props) {
         </div>
       )}
 
-      {view.result && <ResultPanel match={match} view={view} onExit={onExit} />}
+      {view.result && (
+        <ResultPanel match={match} view={view} onExit={onExit} stampButton={!desktop && stampButton} />
+      )}
+
+      <Reactions stamps={view.stamps} />
+      {picking && (
+        <StampPicker
+          onPick={(name) => {
+            match.sendStamp(name);
+            setPicking(false);
+          }}
+          onClose={() => setPicking(false)}
+        />
+      )}
     </main>
   );
 }
 
-function ResultPanel({ match, view, onExit }: { match: Match; view: View; onExit: () => void }) {
+function Reactions({ stamps: shown }: { stamps: View["stamps"] }) {
+  return (["mine", "peer"] as const).map((who) => {
+    const reaction = shown[who];
+    const stamp = stamps.find((s) => s.name === reaction?.name);
+    return (
+      reaction &&
+      stamp && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          key={`${who}-${reaction.at}`}
+          className={`reaction ${who}`}
+          src={stamp.src}
+          alt={`${who === "mine" ? "あなた" : "相手"}のスタンプ「${stamp.name}」`}
+        />
+      )
+    );
+  });
+}
+
+function StampPicker({ onPick, onClose }: { onPick: (name: string) => void; onClose: () => void }) {
+  const wallet = useWallet();
+  const owned = stamps.filter((s) => wallet.stamps[s.name]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    addEventListener("keydown", key);
+    return () => removeEventListener("keydown", key);
+  }, [onClose]);
+  return (
+    <section className="picker" aria-label="送るスタンプを選ぶ">
+      {owned.length ? (
+        <div className="picker-grid">
+          {owned.map((s) => (
+            <button key={s.name} onClick={() => onPick(s.name)} aria-label={s.name} title={s.name}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={s.src} alt="" />
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p>まだスタンプを持っていません。タイトルの「スタンプガチャ」で手に入ります。</p>
+      )}
+      <button className="plain" onClick={onClose}>
+        とじる
+      </button>
+    </section>
+  );
+}
+
+type ResultProps = { match: Match; view: View; onExit: () => void; stampButton: ReactNode };
+
+function ResultPanel({ match, view, onExit, stampButton }: ResultProps) {
   const { outcome, reason } = view.result!;
   const solo = !match.peer;
   const heading = { win: "勝ち！", lose: "負け…", done: "崩れた！", aborted: "通信エラー" }[outcome];
@@ -304,9 +382,17 @@ function ResultPanel({ match, view, onExit }: { match: Match; view: View; onExit
         <p>
           {view.count} 個、{view.height.toFixed(1)} m
         </p>
+        {view.reward > 0 && (
+          <p className="reward">
+            <span className="coins">
+              <i />+{view.reward}
+            </span>
+          </p>
+        )}
         {!solo && view.rematch.peer && !view.rematch.mine && <p>相手が再戦を希望しています</p>}
       </div>
       <div className="result-actions">
+        {stampButton}
         {canRematch && (
           <button className="big" onClick={() => match.requestRematch()} disabled={view.rematch.mine}>
             {view.rematch.mine ? "相手を待っています…" : "もう一度"}

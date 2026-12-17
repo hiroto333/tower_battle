@@ -46,7 +46,7 @@ export async function findOpponent(
         }, OFFER_TIMEOUT);
       };
 
-      joinRoom(online, pool, me, {
+      const joined = joinRoom(online, pool, me, {
         onMembers(list) {
           members = list;
           propose();
@@ -57,13 +57,17 @@ export async function findOpponent(
           if (type === "offer") {
             done = true;
             const found = { matchId: d.matchId, peer: { id: from, name: String(d.name ?? "") } };
-            room?.publish("accept", { to: from, matchId: d.matchId }).then(() => resolve(found), reject);
+            // 入室が終わる前に申し込みが届くことがあるので、入室を待ってから返事をする
+            joined
+              .then((r) => r.publish("accept", { to: from, matchId: d.matchId }))
+              .then(() => resolve(found), reject);
           } else if (type === "accept" && offer?.matchId === d.matchId) {
             done = true;
             resolve(offer);
           }
         },
-      }).then((r) => {
+      });
+      joined.then((r) => {
         room = r;
         if (signal.aborted) r.close();
         else propose();

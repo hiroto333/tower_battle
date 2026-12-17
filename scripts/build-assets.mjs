@@ -12,6 +12,9 @@ const SIZE = 440; // 長辺のピクセル数
 const BORDER = 6; // ステッカーの白フチ
 const MAX_POINTS = 34; // 当たり判定の輪郭の頂点数
 const IMAGE = /\.(png|jpe?g|webp|avif|svg)$/i;
+const STAMP = /\.(png|jpe?g|webp|avif|svg|gif)$/i;
+const STAMP_SIZE = 320;
+const RARITIES = ["N", "R", "SR"];
 const AUDIO = /\.(mp3|m4a|ogg|wav)$/i;
 const TRACKS = ["title", "battle", "result", "bgm"];
 
@@ -255,9 +258,47 @@ async function buildSticker(file) {
   };
 }
 
+/**
+ * スタンプを同じ大きさの正方形にそろえる。端の文字などが切れないよう、切り抜かずに全体を収める。
+ * 背景つきの写真は、余白をその写真のぼかしで埋めて角を丸める。
+ */
+async function buildStamp(file) {
+  const size = { width: STAMP_SIZE, height: STAMP_SIZE };
+  const clear = { r: 0, g: 0, b: 0, alpha: 0 };
+  const webp = { quality: 85 };
+  if (/\.gif$/i.test(file))
+    return sharp(file, { animated: true })
+      .resize({ ...size, fit: "contain", background: clear })
+      .webp(webp)
+      .toBuffer();
+
+  const photo = await sharp(file, { density: 200 }).rotate().png().toBuffer();
+  if (!(await sharp(photo).stats()).isOpaque)
+    return sharp(await sharp(photo).trim({ background: clear, threshold: 10 }).toBuffer())
+      .resize({ ...size, fit: "contain", background: clear })
+      .webp(webp)
+      .toBuffer();
+
+  const r = STAMP_SIZE * 0.1;
+  const corner = `<svg width="${STAMP_SIZE}" height="${STAMP_SIZE}"><rect width="100%" height="100%" rx="${r}"/></svg>`;
+  const whole = await sharp(photo).resize({ ...size, fit: "inside" }).toBuffer();
+  const filled = await sharp(photo)
+    .resize({ ...size, fit: "cover" })
+    .blur(14)
+    .composite([{ input: whole }])
+    .png()
+    .toBuffer();
+  return sharp(filled)
+    .ensureAlpha()
+    .composite([{ input: Buffer.from(corner), blend: "dest-in" }])
+    .webp(webp)
+    .toBuffer();
+}
+
 await rm(path.join(ROOT, "public/stickers"), { recursive: true, force: true });
 await rm(path.join(ROOT, "public/audio"), { recursive: true, force: true });
-for (const d of ["public/stickers", "public/audio", "src/generated"])
+await rm(path.join(ROOT, "public/stamps"), { recursive: true, force: true });
+for (const d of ["public/stickers", "public/audio", "public/stamps", "src/generated"])
   await mkdir(path.join(ROOT, d), { recursive: true });
 
 const dir = "assets/stickers";
@@ -278,6 +319,33 @@ for (const n of files) {
 }
 if (!stickers.length) throw new Error("assets/stickers に使える画像が 1 枚もありません");
 
+// スタンプは名前を ID として使う（画像を差し替えても、持っている人の分は残る）
+const stamps = [];
+for (const n of await list("assets/stamps")) {
+  const [, name, mark] = path.parse(n).name.normalize("NFC").match(/^(.*?)(?:@([A-Za-z]+))?$/);
+  const rarity = (mark ?? "N").toUpperCase();
+  if (!STAMP.test(n)) {
+    console.warn(`⚠ ${n}: 対応していない形式です（PNG / JPG / WebP / GIF にしてください）`);
+    continue;
+  }
+  if (!name || !RARITIES.includes(rarity)) {
+    console.warn(`⚠ ${n}: 使いません（「名前@R.png」のように、@ の後ろは ${RARITIES.join(" / ")} にしてください）`);
+    continue;
+  }
+  if (stamps.some((s) => s.name === name)) {
+    console.warn(`⚠ ${n}: 同じ名前のスタンプがあるので使いません`);
+    continue;
+  }
+  try {
+    const webp = await buildStamp(path.join(ROOT, "assets/stamps", n));
+    const src = `/stamps/${hash(webp)}.webp`;
+    await writeFile(path.join(ROOT, "public", src), webp);
+    stamps.push({ name, src, rarity });
+  } catch (e) {
+    console.warn(`⚠ ${n}: 読み込めませんでした（${e.message}）`);
+  }
+}
+
 const audio = {};
 for (const n of await list("assets/audio")) {
   const { name, ext } = path.parse(n);
@@ -291,5 +359,5 @@ for (const n of await list("assets/audio")) {
   audio[name] = to;
 }
 
-await writeFile(path.join(ROOT, "src/generated/assets.json"), JSON.stringify({ stickers, audio }));
-console.log(`ステッカー ${stickers.length} 枚、BGM ${Object.keys(audio).length} 曲を取り込みました`);
+await writeFile(path.join(ROOT, "src/generated/assets.json"), JSON.stringify({ stickers, stamps, audio }));
+console.log(`ステッカー ${stickers.length} 枚、スタンプ ${stamps.length} 個、BGM ${Object.keys(audio).length} 曲を取り込みました`);

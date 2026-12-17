@@ -16,6 +16,12 @@ export const ExitIcon = () => (
     <path d="M40 24H10M22 11L9 24l13 13" />
   </svg>
 );
+export const StampIcon = () => (
+  <svg {...svg}>
+    <path d="M8 10h32v23H24l-9 8v-8H8z" />
+    <path d="M18 18v2M30 18v2M18 25q6 5 12 0" />
+  </svg>
+);
 export const PlayIcon = () => (
   <svg {...svg}>
     <path d="M17 11l20 13-20 13z" fill="currentColor" />

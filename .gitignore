@@ -44,4 +44,5 @@ next-env.d.ts
 # generated from assets/ by scripts/build-assets.mjs
 /public/stickers/
 /public/audio/
+/public/stamps/
 /src/generated/
