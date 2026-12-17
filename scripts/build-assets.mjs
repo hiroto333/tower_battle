@@ -16,7 +16,7 @@ const STAMP = /\.(png|jpe?g|webp|avif|svg|gif)$/i;
 const STAMP_SIZE = 320;
 const RARITIES = ["N", "R", "SR"];
 const AUDIO = /\.(mp3|m4a|ogg|wav)$/i;
-const TRACKS = ["title", "battle", "result"];
+const TRACKS = ["title", "battle", "result", "bgm"];
 
 async function list(dir) {
   const names = await readdir(path.join(ROOT, dir)).catch(() => []);
