@@ -7,7 +7,7 @@ import { findOpponent } from "@/lib/matchmaking";
 import { createId, isOnline, joinRoom, type Member, type Room } from "@/lib/room";
 import { initSound, isMuted, playSound, playTrack, setMuted } from "@/lib/sound";
 import { useDesktop } from "@/lib/useDesktop";
-import { earn, rewardFor, useWallet } from "@/lib/wallet";
+import { earn, LOADING, rewardFor, useWallet } from "@/lib/wallet";
 import Battle from "./Battle";
 import Gacha from "./Gacha";
 import { PlayIcon, SoundIcon } from "./icons";
@@ -70,7 +70,7 @@ export default function Game() {
   const [error, setError] = useState("");
   const [friend, setFriend] = useState(false);
   const [gacha, setGacha] = useState(false);
-  const { coins } = useWallet();
+  const wallet = useWallet();
   const desktop = useDesktop();
   const [copied, setCopied] = useState(false);
   const search = useRef<AbortController | null>(null);
@@ -162,10 +162,12 @@ export default function Game() {
       <TitleStage desktop={desktop} />
       <div className="corner">
         {soundButton}
-        <p className="coins" aria-label={`${coins} コイン`}>
-          <i />
-          {coins}
-        </p>
+        {wallet !== LOADING && (
+          <p className="coins" aria-label={`${wallet.coins} コイン`}>
+            <i />
+            {wallet.coins}
+          </p>
+        )}
       </div>
 
       <div className="menu">
