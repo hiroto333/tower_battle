@@ -19,6 +19,7 @@ import { useDesktop } from "@/lib/useDesktop";
 import {
   claimDailyAsync,
   earnMatchReward,
+  earnSoloReward,
   initAccount,
   isFreshBrowser,
   LOADING,
@@ -72,7 +73,7 @@ const practice: MatchEvents = {
   onSound: playSound,
   onFinish(_result, count, height) {
     recordSolo(count, height);
-    return 0;
+    return earnSoloReward(count);
   },
 };
 
