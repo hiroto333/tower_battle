@@ -45,4 +45,5 @@ next-env.d.ts
 /public/stickers/
 /public/audio/
 /public/stamps/
+/public/icons/
 /src/generated/

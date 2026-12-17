@@ -55,6 +55,10 @@ Supabase を設定すると、名前・コイン・所持スタンプがデー�
 
 記録は各自の端末から送るので、書き換えられる可能性があります。景品とは結びつけないでください。
 
+## ホーム画面のアイコン
+
+スマホでは「ホーム画面に追加」すると、アプリのように全画面で開けます（iPhone は Safari の共有ボタンから、Android は Chrome のメニューから）。アイコンは `assets/stickers/` のつんつん男から自動で作ります。別のステッカーにしたいときは、`scripts/build-assets.mjs` の `ICON_STICKER` を変えます。
+
 ## BGM を入れる
 
 `assets/audio/` に次の名前で入れ、`npm run dev` を起動し直します。形式は mp3 / m4a / ogg / wav です。
