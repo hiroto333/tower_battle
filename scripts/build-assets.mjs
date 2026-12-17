@@ -13,7 +13,7 @@ const BORDER = 6; // ステッカーの白フチ
 const MAX_POINTS = 34; // 当たり判定の輪郭の頂点数
 const IMAGE = /\.(png|jpe?g|webp|avif|svg)$/i;
 const AUDIO = /\.(mp3|m4a|ogg|wav)$/i;
-const TRACKS = ["title", "battle", "result"];
+const TRACKS = ["title", "battle", "result", "bgm"];
 
 async function list(dir) {
   const names = await readdir(path.join(ROOT, dir)).catch(() => []);
