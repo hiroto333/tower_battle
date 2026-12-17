@@ -11,6 +11,7 @@ import {
 } from "@/lib/brawl";
 import { Match, type MatchEvents } from "@/lib/match";
 import { findOpponent } from "@/lib/matchmaking";
+import { recordSolo } from "@/lib/records";
 import { createId, isOnline, joinRoom, type Member, type Room } from "@/lib/room";
 import { initSound, playSound, playTrack } from "@/lib/sound";
 import { useDesktop } from "@/lib/useDesktop";
@@ -18,12 +19,13 @@ import { claimDailyAsync, earnMatchReward, initAccount, LOADING, saveName, useWa
 import AccountPanel from "./AccountPanel";
 import Battle from "./Battle";
 import Gacha from "./Gacha";
+import Ranking from "./Ranking";
 import { PlayIcon } from "./icons";
 import SoundControl from "./SoundControl";
 import TitleStage from "./TitleStage";
 
-/** home → versus（だれと対戦するか）→ friend（1対1合言葉）/ brawl（乱戦合言葉）、home → gacha / account */
-type Screen = "home" | "versus" | "friend" | "brawl" | "gacha" | "account";
+/** home → versus（だれと対戦するか）→ friend（1対1合言葉）/ brawl（乱戦合言葉）、home → gacha / ranking / account */
+type Screen = "home" | "versus" | "friend" | "brawl" | "gacha" | "ranking" | "account";
 
 type BrawlWaiting = {
   code: string;
@@ -44,7 +46,13 @@ const onlineMatchEvents: MatchEvents = {
     return earnMatchReward(result, count);
   },
 };
-const practice: MatchEvents = { onSound: playSound, onFinish: () => 0 };
+const practice: MatchEvents = {
+  onSound: playSound,
+  onFinish(_result, count, height) {
+    recordSolo(count, height);
+    return 0;
+  },
+};
 
 /** 参加者が専用の部屋に集まったら対戦を始める。誰も来なければ null */
 async function openMatch(
@@ -300,6 +308,10 @@ export default function Game() {
     }
   }
 
+  function playSolo() {
+    setMatch(new Match(stickers, createId(), player(), [], null, practice));
+  }
+
   function cancel() {
     search.current?.abort();
     lobby.current?.close();
@@ -349,7 +361,7 @@ export default function Game() {
       </div>
 
       <div className="menu">
-        {screen !== "gacha" && (
+        {screen !== "gacha" && screen !== "ranking" && (
           <h1>
             <span>いとけん</span>
             <span>タワーバトル</span>
@@ -412,6 +424,8 @@ export default function Game() {
           </section>
         ) : screen === "gacha" ? (
           <Gacha onClose={() => setScreen("home")} />
+        ) : screen === "ranking" ? (
+          <Ranking onClose={() => setScreen("home")} onPlay={playSolo} />
         ) : screen === "account" ? (
           <AccountPanel
             onClose={() => setScreen("home")}
@@ -481,14 +495,14 @@ export default function Game() {
               対戦
             </button>
             <div className="more">
-              <button
-                className="small"
-                onClick={() => setMatch(new Match(stickers, createId(), player(), [], null, practice))}
-              >
+              <button className="small" onClick={playSolo}>
                 1人で遊ぶ
               </button>
               <button className="small" onClick={() => setScreen("gacha")}>
                 スタンプガチャ
+              </button>
+              <button className="small wide" onClick={() => setScreen("ranking")}>
+                ランキング
               </button>
             </div>
             <button className="plain account-link" onClick={() => setScreen("account")}>
