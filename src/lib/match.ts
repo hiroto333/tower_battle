@@ -16,17 +16,31 @@ const SILENCE_LIMIT = (TURN_SECONDS + 20) * 1000;
 export type Result = {
   outcome: "win" | "lose" | "done" | "aborted";
   reason: "fell" | "left" | "connection";
+  /** 崩した人の名前（主に乱戦時の表示用） */
+  loser?: string;
 };
-export type Reaction = { name: string; at: number };
+export type Reaction = { name: string; at: number; sender?: string };
 export type MatchEvents = {
   onSound(sound: Sound): void;
   /** 1 戦の決着ごとに 1 回だけ呼ばれ、もらえるコインを返す */
   onFinish(result: Result, count: number): number;
 };
+export type PlayerView = {
+  id: string;
+  name: string;
+  active: boolean;
+  current: boolean;
+  next: boolean;
+  me: boolean;
+};
 export type View = {
   phase: "aim" | "fall" | "over";
   turn: number;
   mine: boolean;
+  currentPlayer: Member;
+  nextPlayer: Member | null;
+  myOrder: number;
+  players: PlayerView[];
   sticker: string;
   seconds: number;
   height: number;
@@ -36,12 +50,13 @@ export type View = {
   result: Result | null;
   reward: number;
   stamps: { mine: Reaction | null; peer: Reaction | null };
-  rematch: { mine: boolean; peer: boolean };
+  rematch: { mine: boolean; peer: boolean; ready: number; total: number };
 };
 export type Sound = "rotate" | "drop" | "land" | "win" | "lose" | "stamp" | "gacha";
 
 type Frame = { s: number; poses: Pose[]; landed: boolean; end?: "settled" | "fell" };
 type Aim = { round: number; turn: number; x: number; y: number; a: number };
+type FrozenPiece = { sticker: number; pose: Pose };
 
 function hash(text: string) {
   let h = 2166136261;
@@ -54,12 +69,34 @@ function hash(text: string) {
 const isPoses = (v: unknown): v is Pose[] =>
   Array.isArray(v) && v.every((p) => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite));
 
+function normalizePlayers(me: Member, players: Member[]): Member[] {
+  const map = new Map<string, Member>();
+  map.set(me.id, me);
+  for (const p of players) map.set(p.id, p);
+  return [...map.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+function shuffleOrder(players: Member[], matchId: string, round: number): Member[] {
+  if (players.length <= 1) return [...players];
+  if (players.length === 2) {
+    const first = (hash(matchId) + round) % 2;
+    return first === 0 ? [players[0], players[1]] : [players[1], players[0]];
+  }
+  const list = [...players];
+  for (let i = list.length - 1; i > 0; i--) {
+    const j = hash(`${matchId}/${round}/order/${i}`) % (i + 1);
+    [list[i], list[j]] = [list[j], list[i]];
+  }
+  return list;
+}
+
 /**
- * 1 対 1 の対戦（peer が null ならひとり練習）。
- * 手番の人の端末だけが物理演算をし、相手には結果の座標を送る。
+ * 1 人練習・1 対 1・多人数乱戦（最大 15 人）の共通対戦ロジック。
+ * 手番の人の端末だけが物理演算をし、他の全員に結果の座標を送る。
  * こうすると、端末ごとの計算のずれで勝敗が食い違うことがない。
  */
 export class Match {
+  readonly players: Member[];
   tower: Tower;
   phase: View["phase"] = "aim";
   aimX = 0;
@@ -68,15 +105,21 @@ export class Match {
 
   private round = 0;
   private turn = 0;
+  private placedCount = 0;
+  private order: Member[] = [];
+  private cursor = 0;
+  private leftIds = new Set<string>();
+  private frozenPieces: FrozenPiece[] = [];
   private result: Result | null = null;
   private reward = 0;
   private stamps: View["stamps"] = { mine: null, peer: null };
-  private rematch = { mine: false, peer: false };
+  private stampAt = new Map<string, number>();
+  private rematchIds = new Set<string>();
   private turnStart = 0;
   private lastTick = 0;
   private lastSent = 0;
   private lastHeard = performance.now();
-  private peerGoneAt: number | null = null;
+  private goneAt = new Map<string, number>();
   private offlineAt: number | null = null;
   private carry = 0;
   private frames: Frame[] = [];
@@ -88,21 +131,63 @@ export class Match {
     private stickers: Sticker[],
     readonly matchId: string,
     readonly me: Member,
-    readonly peer: Member | null,
+    players: Member[],
     private room: Room | null,
     private events: MatchEvents,
   ) {
+    this.players = normalizePlayers(me, players);
     this.tower = new Tower(stickers);
     this.begin();
   }
 
+  /** 1 対 1 の相手。ソロや 3 人以上の乱戦では null */
+  get peer(): Member | null {
+    if (this.players.length !== 2) return null;
+    return this.players.find((p) => p.id !== this.me.id) ?? null;
+  }
+
+  isSolo() {
+    return this.players.length <= 1;
+  }
+
+  isBrawl() {
+    return this.players.length > 2;
+  }
+
+  private activePlayers() {
+    return this.order.filter((p) => !this.leftIds.has(p.id));
+  }
+
+  private findNextActiveCursor(from: number): number {
+    for (let i = 0; i < this.order.length; i++) {
+      const idx = (from + i) % this.order.length;
+      if (!this.leftIds.has(this.order[idx].id)) return idx;
+    }
+    return 0;
+  }
+
+  currentPlayer(): Member {
+    return this.order[this.cursor] ?? this.me;
+  }
+
+  private nextPlayer(): Member | null {
+    const active = this.activePlayers();
+    if (active.length <= 1) return null;
+    const nextIdx = this.findNextActiveCursor((this.cursor + 1) % this.order.length);
+    return this.order[nextIdx] ?? null;
+  }
+
   private begin() {
     this.tower = new Tower(this.stickers);
+    this.frozenPieces = [];
     this.turn = 0;
+    this.placedCount = 0;
     this.result = null;
     this.reward = 0;
-    this.rematch = { mine: false, peer: false };
+    this.rematchIds.clear();
     this.topY = 0;
+    this.order = shuffleOrder(this.players, this.matchId, this.round);
+    this.cursor = this.findNextActiveCursor(0);
     this.startTurn(performance.now() + INTRO_MS);
   }
 
@@ -112,6 +197,7 @@ export class Match {
     this.lastHeard = performance.now();
     this.aimX = 0;
     this.aimAngle = 0;
+    this.sentAim = "";
     this.frames = [];
     this.topY = this.tower.top();
     this.spawnY = spawnHeight(this.topY, this.stickers[this.currentSticker()]);
@@ -122,10 +208,7 @@ export class Match {
   }
 
   isMine() {
-    if (!this.peer) return true;
-    const first = (hash(this.matchId) + this.round) % 2;
-    const myIndex = this.me.id < this.peer.id ? 0 : 1;
-    return (this.turn + first) % 2 === myIndex;
+    return this.currentPlayer().id === this.me.id;
   }
 
   private canAct() {
@@ -154,19 +237,19 @@ export class Match {
 
   sendStamp(name: string) {
     const now = performance.now();
-    if (!this.peer || (this.stamps.mine && now - this.stamps.mine.at < STAMP_COOLDOWN)) return;
+    if (this.isSolo() || (this.stamps.mine && now - this.stamps.mine.at < STAMP_COOLDOWN)) return;
     this.stamps.mine = { name, at: now };
     this.send("stamp", { name });
     this.events.onSound("stamp");
   }
 
   requestRematch() {
-    if (!this.result || this.rematch.mine) return;
-    if (!this.peer) {
+    if (!this.result || this.rematchIds.has(this.me.id)) return;
+    if (this.isSolo()) {
       this.round++;
       return this.begin();
     }
-    this.rematch.mine = true;
+    this.rematchIds.add(this.me.id);
     this.send("rematch", { round: this.round });
     this.tryRematch();
   }
@@ -187,36 +270,61 @@ export class Match {
   }
 
   onMembers(members: Member[]) {
-    if (!this.peer) return;
-    const here = members.some((m) => m.id === this.peer!.id);
-    this.peerGoneAt = here ? null : (this.peerGoneAt ?? performance.now());
+    if (this.isSolo()) return;
+    const here = new Set(members.map((m) => m.id));
+    const now = performance.now();
+    for (const p of this.players) {
+      if (p.id === this.me.id || this.leftIds.has(p.id)) continue;
+      if (here.has(p.id)) this.goneAt.delete(p.id);
+      else if (!this.goneAt.has(p.id)) this.goneAt.set(p.id, now);
+    }
   }
 
   receive(from: string, type: string, data: unknown) {
-    if (from !== this.peer?.id) return;
-    this.lastHeard = performance.now();
-    this.peerGoneAt = null;
-    const d = (data ?? {}) as Partial<Aim & { s: number; poses: Pose[]; landed: boolean; end: Frame["end"] }>;
+    const sender = this.players.find((p) => p.id === from);
+    if (!sender || from === this.me.id) return;
+    const now = performance.now();
+    this.goneAt.delete(from);
+    if (from === this.currentPlayer().id) this.lastHeard = now;
+
+    const d = (data ?? {}) as Partial<
+      Aim & { s: number; poses: Pose[]; landed: boolean; end: Frame["end"]; skipId: string }
+    >;
 
     if (type === "bye") {
-      this.peerGoneAt = -Infinity;
-      return this.finish({ outcome: "win", reason: "left" });
+      return this.markLeft(from, "left");
     }
     if (type === "stamp") {
       const { name } = (data ?? {}) as { name?: unknown };
-      const now = performance.now();
-      const tooFast = this.stamps.peer && now - this.stamps.peer.at < STAMP_COOLDOWN / 2;
-      if (typeof name !== "string" || tooFast) return;
-      this.stamps.peer = { name, at: now };
+      const last = this.stampAt.get(from) ?? 0;
+      if (typeof name !== "string" || now - last < STAMP_COOLDOWN / 2) return;
+      this.stampAt.set(from, now);
+      this.stamps.peer = { name, at: now, sender: this.isBrawl() ? sender.name : undefined };
       return this.events.onSound("stamp");
     }
     if (d.round !== this.round) return;
     if (type === "rematch") {
-      this.rematch.peer = true;
+      if (!this.leftIds.has(from)) this.rematchIds.add(from);
       return this.tryRematch();
     }
-    if (type === "claim") return this.finish({ outcome: "lose", reason: "connection" });
-    if (d.turn !== this.turn || this.isMine() || this.phase === "over") return;
+    if (type === "claim") {
+      if (!this.isBrawl()) return this.finish({ outcome: "lose", reason: "connection" });
+      return;
+    }
+    if (type === "skip") {
+      if (
+        this.phase !== "over" &&
+        d.turn === this.turn &&
+        typeof d.skipId === "string" &&
+        d.skipId !== this.me.id
+      ) {
+        this.markLeft(d.skipId, "connection");
+      }
+      return;
+    }
+
+    if (from !== this.currentPlayer().id || d.turn !== this.turn || this.isMine() || this.phase === "over")
+      return;
 
     if (type === "frame") {
       if (isPoses(d.poses) && Number.isFinite(d.s))
@@ -230,8 +338,42 @@ export class Match {
     } else if (type === "drop") this.release(d as Aim);
   }
 
+  private markLeft(id: string, reason: "left" | "connection") {
+    if (id === this.me.id || this.leftIds.has(id)) return;
+    this.leftIds.add(id);
+    this.goneAt.delete(id);
+    this.rematchIds.delete(id);
+
+    if (this.phase === "over") {
+      this.tryRematch();
+      return;
+    }
+
+    const active = this.activePlayers();
+    if (active.length <= 1) {
+      return this.finish({ outcome: "win", reason });
+    }
+
+    if (this.currentPlayer().id === id) {
+      // 落下中に抜けた場合は直前の確定状態に復元してから次の人のターンへ進む
+      if (this.phase === "fall") this.restoreFrozenTower();
+      this.turn++;
+      this.cursor = this.findNextActiveCursor((this.cursor + 1) % this.order.length);
+      this.startTurn(performance.now());
+    }
+  }
+
+  private restoreFrozenTower() {
+    this.tower = new Tower(this.stickers);
+    for (const item of this.frozenPieces) this.tower.add(item.sticker, item.pose);
+    if (this.frozenPieces.length) this.tower.freeze(this.frozenPieces.map((item) => item.pose));
+  }
+
   private tryRematch() {
-    if (!this.rematch.mine || !this.rematch.peer) return;
+    if (!this.result) return;
+    const active = this.activePlayers();
+    if (active.length < 2) return;
+    if (!active.every((p) => this.rematchIds.has(p.id))) return;
     this.round++;
     this.begin();
   }
@@ -252,17 +394,24 @@ export class Match {
     if (this.result) return;
     this.result = result;
     this.phase = "over";
-    this.reward = this.events.onFinish(result, this.turn);
+    this.reward = this.events.onFinish(result, this.placedCount);
     this.events.onSound(result.outcome === "win" ? "win" : "lose");
   }
 
   private endTurn(end: "settled" | "fell", poses: Pose[]) {
     if (end === "fell") {
-      const outcome = !this.peer ? "done" : this.isMine() ? "lose" : "win";
-      return this.finish({ outcome, reason: "fell" });
+      const loser = this.currentPlayer();
+      const outcome = this.isSolo() ? "done" : this.isMine() ? "lose" : "win";
+      return this.finish({ outcome, reason: "fell", loser: loser.name });
     }
     this.tower.freeze(poses);
+    this.frozenPieces = this.tower.pieces.map((p, i) => ({
+      sticker: p.sticker,
+      pose: poses[i] ?? [0, 0, 0],
+    }));
+    this.placedCount++;
     this.turn++;
+    this.cursor = this.findNextActiveCursor((this.cursor + 1) % this.order.length);
     this.startTurn(performance.now());
   }
 
@@ -270,7 +419,7 @@ export class Match {
     const dt = Math.min(0.1, Math.max(0, (now - (this.lastTick || now)) / 1000));
     this.lastTick = now;
     if (this.phase === "over") return;
-    if (this.peer) this.checkConnection();
+    if (!this.isSolo()) this.checkConnection();
     if ((this.phase as View["phase"]) === "over") return;
 
     if (this.phase === "aim") {
@@ -345,12 +494,42 @@ export class Match {
       return;
     }
     this.offlineAt = null;
-    const gone = this.peerGoneAt !== null && now - this.peerGoneAt > LEAVE_GRACE;
-    // 自分の手番中は相手から何も届かないのが普通なので、相手の手番だけ沈黙を見る
+
+    if (!this.isBrawl()) {
+      const peer = this.peer;
+      if (!peer) return;
+      const goneSince = this.goneAt.get(peer.id);
+      const gone = goneSince !== undefined && now - goneSince > LEAVE_GRACE;
+      // 自分の手番中は相手から何も届かないのが普通なので、相手の手番だけ沈黙を見る
+      const silent = !this.isMine() && now - Math.max(this.lastHeard, this.turnStart) > SILENCE_LIMIT;
+      if (!gone && !silent) return;
+      this.send("claim", { round: this.round });
+      this.finish({ outcome: "win", reason: "connection" });
+      return;
+    }
+
+    // 乱戦モード：離脱した人を検出し、手番中の人が沈黙したらスキップする
+    const current = this.currentPlayer();
+    const active = this.activePlayers();
+    const leader = active
+      .filter((p) => p.id !== current.id)
+      .sort((a, b) => (a.id < b.id ? -1 : 1))[0];
+    const isLeader = leader?.id === this.me.id;
+
+    for (const [id, since] of [...this.goneAt.entries()]) {
+      const elapsed = now - since;
+      if (elapsed > LEAVE_GRACE && (isLeader || elapsed > LEAVE_GRACE + 2500)) {
+        if (isLeader) this.send("skip", { round: this.round, turn: this.turn, skipId: id });
+        this.markLeft(id, "connection");
+        if ((this.phase as View["phase"]) === "over") return;
+      }
+    }
+
     const silent = !this.isMine() && now - Math.max(this.lastHeard, this.turnStart) > SILENCE_LIMIT;
-    if (!gone && !silent) return;
-    this.send("claim", { round: this.round });
-    this.finish({ outcome: "win", reason: "connection" });
+    if (silent && isLeader) {
+      this.send("skip", { round: this.round, turn: this.turn, skipId: current.id });
+      this.markLeft(current.id, "connection");
+    }
   }
 
   top() {
@@ -360,24 +539,48 @@ export class Match {
   view(): View {
     const now = performance.now();
     const recent = (r: Reaction | null) => (r && now - r.at < STAMP_SHOWN ? r : null);
+    const current = this.currentPlayer();
+    const next = this.nextPlayer();
+    const active = this.activePlayers();
+    const myOrder = Math.max(1, this.order.findIndex((p) => p.id === this.me.id) + 1);
+    const mineRematch = this.rematchIds.has(this.me.id);
+    const peerRematch = active.some((p) => p.id !== this.me.id && this.rematchIds.has(p.id));
+
     return {
       phase: this.phase,
       turn: this.turn,
       mine: this.isMine(),
+      currentPlayer: current,
+      nextPlayer: next,
+      myOrder,
+      players: this.order.map((p) => ({
+        id: p.id,
+        name: p.name,
+        active: !this.leftIds.has(p.id),
+        current: p.id === current.id,
+        next: next !== null && p.id === next.id,
+        me: p.id === this.me.id,
+      })),
       sticker: this.stickers[this.currentSticker()].name,
       seconds: Math.ceil(Math.max(0, Math.min(TURN_SECONDS, TURN_SECONDS - (now - this.turnStart) / 1000))),
       height: Math.round(this.topY * 10) / 10,
-      count: this.turn,
+      count: this.placedCount,
       intro: now < this.turnStart && this.turn === 0,
-      online: !this.peer || !!this.room?.connected(),
+      online: this.isSolo() || !!this.room?.connected(),
       result: this.result,
       reward: this.reward,
       stamps: { mine: recent(this.stamps.mine), peer: recent(this.stamps.peer) },
-      rematch: { ...this.rematch },
+      rematch: {
+        mine: mineRematch,
+        peer: peerRematch,
+        ready: active.filter((p) => this.rematchIds.has(p.id)).length,
+        total: active.length,
+      },
     };
   }
 
-  peerLeft() {
-    return this.peerGoneAt !== null;
+  canRematch() {
+    if (this.isSolo()) return true;
+    return this.result?.reason === "fell" && this.activePlayers().length >= 2;
   }
 }

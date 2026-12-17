@@ -151,7 +151,8 @@ export default function Battle({ match, onExit, soundButton }: Props) {
   const over = view.result !== null;
   useEffect(() => playTrack(over ? "result" : "battle"), [over]);
 
-  const solo = !match.peer;
+  const solo = match.isSolo();
+  const brawl = match.isBrawl();
   const peerName = match.peer?.name ?? "";
   const turnText = error
     ? "ステッカーを読み込めませんでした。再読み込みしてください"
@@ -161,7 +162,7 @@ export default function Battle({ match, onExit, soundButton }: Props) {
         ? "1人で遊ぶ"
         : view.mine
           ? "あなたの番"
-          : `${peerName}の番`;
+          : `${view.currentPlayer.name}の番`;
   const timer = view.phase === "aim" && !view.intro && (
     <span className={`timer ${view.seconds <= 10 ? "hurry" : ""}`}>{view.seconds}</span>
   );
@@ -195,7 +196,8 @@ export default function Battle({ match, onExit, soundButton }: Props) {
       aria-label="対戦をやめる"
       title="やめる"
       onClick={() => {
-        if (over || solo || confirm("対戦をやめますか？ 相手の勝ちになります")) onExit();
+        const message = brawl ? "対戦から抜けますか？" : "対戦をやめますか？ 相手の勝ちになります";
+        if (over || solo || confirm(message)) onExit();
       }}
     >
       <ExitIcon />
@@ -215,15 +217,32 @@ export default function Battle({ match, onExit, soundButton }: Props) {
         <>
           <aside className="side left">
             {!solo && (
-              <ul className="players">
-                <li className={view.mine && !over ? "active" : ""}>
-                  <small>あなた</small>
-                  {match.me.name}
-                </li>
-                <li className={!view.mine && !over ? "active" : ""}>
-                  <small>相手</small>
-                  {peerName}
-                </li>
+              <ul className={`players ${brawl ? "brawl" : ""}`}>
+                {brawl ? (
+                  view.players.map((p, i) => (
+                    <li
+                      key={p.id}
+                      className={`${p.current && !over ? "active" : ""} ${!p.active ? "left" : ""}`}
+                    >
+                      <span className="player-order">{i + 1}</span>
+                      <span className="player-name">{p.name}</span>
+                      {p.me && <b className="player-tag">あなた</b>}
+                      {!over && p.next && p.active && <b className="player-tag next">つぎ</b>}
+                      {!p.active && <b className="player-tag">退出</b>}
+                    </li>
+                  ))
+                ) : (
+                  <>
+                    <li className={view.mine && !over ? "active" : ""}>
+                      <small>あなた</small>
+                      {match.me.name}
+                    </li>
+                    <li className={!view.mine && !over ? "active" : ""}>
+                      <small>相手</small>
+                      {peerName}
+                    </li>
+                  </>
+                )}
               </ul>
             )}
             <p className="stats">
@@ -271,6 +290,11 @@ export default function Battle({ match, onExit, soundButton }: Props) {
             <p className="turn" role="status">
               {turnText}
               {timer}
+              {brawl && view.nextPlayer && (
+                <small className="next-up">
+                  つぎ：{view.nextPlayer.id === match.me.id ? "あなた" : view.nextPlayer.name}
+                </small>
+              )}
             </p>
           )}
           {!over && (
@@ -286,12 +310,21 @@ export default function Battle({ match, onExit, soundButton }: Props) {
 
       {view.intro && !over && (
         <div className="intro">
-          {!solo && (
-            <p className="versus">
-              {match.me.name} <small>VS</small> {peerName}
-            </p>
+          {brawl ? (
+            <>
+              <p className="versus">みんなで乱戦（{match.players.length} 人）</p>
+              <p>{view.mine ? "あなたが 1 番手！" : `あなたは ${view.myOrder} 番手`}</p>
+            </>
+          ) : (
+            <>
+              {!solo && (
+                <p className="versus">
+                  {match.me.name} <small>VS</small> {peerName}
+                </p>
+              )}
+              <p>{solo ? "スタート" : view.mine ? "あなたが先攻" : "あなたは後攻"}</p>
+            </>
           )}
-          <p>{solo ? "スタート" : view.mine ? "あなたが先攻" : "あなたは後攻"}</p>
         </div>
       )}
 
@@ -317,17 +350,16 @@ function Reactions({ stamps: shown }: { stamps: View["stamps"] }) {
   return (["mine", "peer"] as const).map((who) => {
     const reaction = shown[who];
     const stamp = stamps.find((s) => s.name === reaction?.name);
+    if (!reaction || !stamp) return null;
     return (
-      reaction &&
-      stamp && (
-        // eslint-disable-next-line @next/next/no-img-element
+      <div key={`${who}-${reaction.at}`} className={`reaction ${who}`}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
-          key={`${who}-${reaction.at}`}
-          className={`reaction ${who}`}
           src={stamp.src}
-          alt={`${who === "mine" ? "あなた" : "相手"}のスタンプ「${stamp.name}」`}
+          alt={`${who === "mine" ? "あなた" : (reaction.sender ?? "相手")}のスタンプ「${stamp.name}」`}
         />
-      )
+        {reaction.sender && <span className="reaction-sender">{reaction.sender}</span>}
+      </div>
     );
   });
 }
@@ -364,16 +396,23 @@ function StampPicker({ onPick, onClose }: { onPick: (name: string) => void; onCl
 type ResultProps = { match: Match; view: View; onExit: () => void; stampButton: ReactNode };
 
 function ResultPanel({ match, view, onExit, stampButton }: ResultProps) {
-  const { outcome, reason } = view.result!;
-  const solo = !match.peer;
+  const { outcome, reason, loser } = view.result!;
+  const solo = match.isSolo();
+  const brawl = match.isBrawl();
   const heading = { win: "勝ち！", lose: "負け…", done: "崩れた！", aborted: "通信エラー" }[outcome];
   const detail =
-    outcome === "win" || outcome === "lose"
-      ? REASON[reason][outcome]
-      : outcome === "aborted"
-        ? "サーバーとの接続が切れました"
-        : "";
-  const canRematch = solo || (reason === "fell" && !match.peerLeft());
+    outcome === "win" && reason === "fell" && brawl && loser
+      ? `${loser}のターンで落ちました`
+      : outcome === "win" && brawl && reason === "left"
+        ? "他のメンバーが退出しました"
+        : outcome === "win" && brawl && reason === "connection"
+          ? "他のメンバーの接続が切れました"
+          : outcome === "win" || outcome === "lose"
+            ? REASON[reason][outcome]
+            : outcome === "aborted"
+              ? "サーバーとの接続が切れました"
+              : "";
+  const canRematch = match.canRematch();
   return (
     <section className={`result ${outcome}`}>
       <div className="result-text">
@@ -389,13 +428,22 @@ function ResultPanel({ match, view, onExit, stampButton }: ResultProps) {
             </span>
           </p>
         )}
-        {!solo && view.rematch.peer && !view.rematch.mine && <p>相手が再戦を希望しています</p>}
+        {!solo && !brawl && view.rematch.peer && !view.rematch.mine && <p>相手が再戦を希望しています</p>}
+        {brawl && canRematch && view.rematch.ready > 0 && (
+          <p>
+            再戦待ち：{view.rematch.ready} / {view.rematch.total} 人
+          </p>
+        )}
       </div>
       <div className="result-actions">
         {stampButton}
         {canRematch && (
           <button className="big" onClick={() => match.requestRematch()} disabled={view.rematch.mine}>
-            {view.rematch.mine ? "相手を待っています…" : "もう一度"}
+            {view.rematch.mine
+              ? brawl
+                ? `待っています… (${view.rematch.ready}/${view.rematch.total})`
+                : "相手を待っています…"
+              : "もう一度"}
           </button>
         )}
         <button className="plain" onClick={onExit}>
