@@ -1,26 +1,38 @@
 import { useSyncExternalStore } from "react";
-import { stamps, type Rarity, type Stamp } from "./assets";
+import { stamps, type Stamp } from "./assets";
 import type { Result } from "./match";
+import { DAILY_COINS, FIRST_COINS, GACHA_COST, odds, rewardFor } from "./wallet-rules";
 
-export const FIRST_COINS = 100;
-export const DAILY_COINS = 10;
-export const GACHA_COST = 10;
-const WIN_COINS = 10;
-const LOSE_COINS = 3;
-/** レア度ごとの出やすさ。画像がないレア度は抽選から外れる */
-const WEIGHTS: Record<Rarity, number> = { N: 70, R: 25, SR: 5 };
+export { DAILY_COINS, FIRST_COINS, GACHA_COST, odds, rewardFor };
 
 /** 持っているコインと、スタンプ名ごとの枚数、最後に毎日のコインをもらった日。各自のブラウザに保存する */
 export type Wallet = { coins: number; stamps: Record<string, number>; day?: string };
+export type AccountStatus = "loading" | "synced" | "local";
+export type AccountInfo = { status: AccountStatus; transferCode: string | null };
+
+type PlayerSnapshot = Wallet & { name?: string; transferCode?: string; token?: string };
 
 const KEY = "itoken-wallet";
+const NAME_KEY = "itoken-name";
+const TOKEN_KEY = "itoken-account-token";
+const CODE_KEY = "itoken-transfer-code";
 const INITIAL: Wallet = { coins: FIRST_COINS, stamps: {} };
 /** 保存先を読み終わるまでの仮の値。枚数として表示しない */
 export const LOADING: Wallet = { coins: 0, stamps: {} };
+const INITIAL_ACCOUNT: AccountInfo = { status: "loading", transferCode: null };
+
 const listeners = new Set<() => void>();
+const accountListeners = new Set<() => void>();
 let cache: { raw: string | null; wallet: Wallet } = { raw: null, wallet: INITIAL };
+let accountState: AccountInfo = INITIAL_ACCOUNT;
+let initPromise: Promise<AccountInfo> | null = null;
 
 const isCount = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
+
+function todayString() {
+  const now = new Date();
+  return [now.getFullYear(), now.getMonth() + 1, now.getDate()].join("-");
+}
 
 function parse(raw: string | null): Wallet {
   try {
@@ -45,8 +57,37 @@ function read(): Wallet {
 }
 
 function write(wallet: Wallet) {
-  localStorage.setItem(KEY, JSON.stringify(wallet));
+  const raw = JSON.stringify(wallet);
+  localStorage.setItem(KEY, raw);
+  cache = { raw, wallet };
   listeners.forEach((f) => f());
+}
+
+function setAccount(next: AccountInfo) {
+  accountState = next;
+  accountListeners.forEach((f) => f());
+}
+
+function applySnapshot(data: PlayerSnapshot) {
+  write({
+    coins: isCount(data.coins) ? data.coins : FIRST_COINS,
+    stamps: data.stamps ?? {},
+    day: typeof data.day === "string" ? data.day : undefined,
+  });
+  if (typeof data.token === "string" && data.token) {
+    localStorage.setItem(TOKEN_KEY, data.token);
+  }
+  if (typeof data.transferCode === "string" && data.transferCode) {
+    localStorage.setItem(CODE_KEY, data.transferCode);
+    setAccount({ status: "synced", transferCode: data.transferCode });
+  }
+}
+
+function authHeaders(): HeadersInit {
+  const token = localStorage.getItem(TOKEN_KEY);
+  return token
+    ? { "Content-Type": "application/json", Authorization: `Bearer ${token}` }
+    : { "Content-Type": "application/json" };
 }
 
 function subscribe(onChange: () => void) {
@@ -58,7 +99,68 @@ function subscribe(onChange: () => void) {
   };
 }
 
+function subscribeAccount(onChange: () => void) {
+  accountListeners.add(onChange);
+  return () => {
+    accountListeners.delete(onChange);
+  };
+}
+
 export const useWallet = () => useSyncExternalStore(subscribe, read, () => LOADING);
+export const useAccount = () =>
+  useSyncExternalStore(subscribeAccount, () => accountState, () => INITIAL_ACCOUNT);
+
+/** 起動時に Supabase アカウントを同期する（初回は既存のブラウザ保存を自動移行） */
+export async function initAccount(onNameSync?: (name: string) => void): Promise<AccountInfo> {
+  if (initPromise) return initPromise;
+  initPromise = (async () => {
+    try {
+      const existingToken = localStorage.getItem(TOKEN_KEY);
+      const localWallet = read();
+      const localName = localStorage.getItem(NAME_KEY) ?? "";
+      const hasLocalWallet = localStorage.getItem(KEY) !== null;
+      const body = existingToken
+        ? {}
+        : {
+            initial: {
+              name: localName,
+              coins: hasLocalWallet ? localWallet.coins : FIRST_COINS,
+              stamps: hasLocalWallet ? localWallet.stamps : {},
+              day: hasLocalWallet ? localWallet.day : undefined,
+            },
+          };
+
+      const res = await fetch("/api/player/session", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify(body),
+        cache: "no-store",
+      });
+      if (res.status === 503) {
+        const info: AccountInfo = { status: "local", transferCode: null };
+        setAccount(info);
+        return info;
+      }
+      if (!res.ok) throw new Error(`session failed: ${res.status}`);
+      const data = (await res.json()) as PlayerSnapshot;
+      applySnapshot(data);
+      if (typeof data.name === "string" && data.name) {
+        localStorage.setItem(NAME_KEY, data.name);
+        onNameSync?.(data.name);
+      }
+      return accountState;
+    } catch {
+      const cachedCode = localStorage.getItem(CODE_KEY);
+      const info: AccountInfo = {
+        status: cachedCode ? "synced" : "local",
+        transferCode: cachedCode,
+      };
+      setAccount(info);
+      return info;
+    }
+  })();
+  return initPromise;
+}
 
 export function earn(coins: number) {
   if (coins <= 0) return;
@@ -66,13 +168,47 @@ export function earn(coins: number) {
   write({ ...wallet, coins: wallet.coins + coins });
 }
 
+/** 対戦終了時のコインを即時反映し、DB 接続時はサーバー側にも保存する */
+export function earnMatchReward(result: Result, count: number): number {
+  const coins = rewardFor(result, count);
+  if (coins <= 0) return 0;
+  earn(coins);
+  if (accountState.status === "synced" && localStorage.getItem(TOKEN_KEY)) {
+    void fetch("/api/player/reward", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ result, count }),
+      cache: "no-store",
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { snapshot?: PlayerSnapshot } | null) => {
+        if (data?.snapshot) applySnapshot(data.snapshot);
+      })
+      .catch(() => {});
+  }
+  return coins;
+}
+
+export function saveName(name: string) {
+  const trimmed = name.trim().slice(0, 12);
+  localStorage.setItem(NAME_KEY, trimmed);
+  if (accountState.status === "synced" && localStorage.getItem(TOKEN_KEY)) {
+    void fetch("/api/player/profile", {
+      method: "PATCH",
+      headers: authHeaders(),
+      body: JSON.stringify({ name: trimmed }),
+      cache: "no-store",
+    }).catch(() => {});
+  }
+  return trimmed;
+}
+
 /**
  * その日はじめて開いたときのコインを受け取り、もらえた枚数を返す。
  * はじめて遊ぶ日は、最初のコインだけを渡す。
  */
 export function claimDaily(): number {
-  const now = new Date();
-  const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].join("-");
+  const day = todayString();
   const wallet = read();
   if (wallet.day === day) return 0;
   const coins = wallet === INITIAL ? 0 : DAILY_COINS;
@@ -80,21 +216,28 @@ export function claimDaily(): number {
   return coins;
 }
 
-/** 始まってすぐ退出してコインを稼げないよう、落ちて決着した対戦か、2 手以上進んだ対戦だけを数える */
-export function rewardFor({ outcome, reason }: Result, count: number): number {
-  if (reason !== "fell" && count < 2) return 0;
-  if (outcome === "win") return WIN_COINS;
-  return outcome === "lose" && reason === "fell" ? LOSE_COINS : 0;
+export async function claimDailyAsync(): Promise<number> {
+  const info = await initAccount();
+  if (info.status !== "synced" || !localStorage.getItem(TOKEN_KEY)) {
+    return claimDaily();
+  }
+  try {
+    const res = await fetch("/api/player/daily", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ day: todayString() }),
+      cache: "no-store",
+    });
+    if (!res.ok) return 0;
+    const data = (await res.json()) as { earned?: number; snapshot?: PlayerSnapshot };
+    if (data.snapshot) applySnapshot(data.snapshot);
+    return typeof data.earned === "number" ? data.earned : 0;
+  } catch {
+    return 0;
+  }
 }
 
-/** レア度ごとの確率（%） */
-export function odds(): [Rarity, number][] {
-  const present = (Object.keys(WEIGHTS) as Rarity[]).filter((r) => stamps.some((s) => s.rarity === r));
-  const total = present.reduce((sum, r) => sum + WEIGHTS[r], 0);
-  return present.map((r) => [r, (WEIGHTS[r] / total) * 100]);
-}
-
-/** 1 回引いて保存まで済ませる。コイン不足なら null */
+/** 1 回引いて保存まで済ませる（ローカル用）。コイン不足なら null */
 export function pull(): { stamp: Stamp; isNew: boolean } | null {
   const wallet = read();
   if (wallet.coins < GACHA_COST || !stamps.length) return null;
@@ -110,4 +253,52 @@ export function pull(): { stamp: Stamp; isNew: boolean } | null {
     stamps: { ...wallet.stamps, [stamp.name]: count + 1 },
   });
   return { stamp, isNew: count === 0 };
+}
+
+/** サーバー（またはローカル）でガチャを 1 回引く */
+export async function pullAsync(): Promise<{ stamp: Stamp; isNew: boolean } | null> {
+  const info = await initAccount();
+  if (info.status !== "synced" || !localStorage.getItem(TOKEN_KEY)) {
+    return pull();
+  }
+  const res = await fetch("/api/player/gacha", {
+    method: "POST",
+    headers: authHeaders(),
+    cache: "no-store",
+  });
+  if (res.status === 409) return null;
+  if (!res.ok) throw new Error("ガチャの通信に失敗しました");
+  const data = (await res.json()) as { stamp: Stamp; isNew: boolean; snapshot?: PlayerSnapshot };
+  if (data.snapshot) applySnapshot(data.snapshot);
+  return { stamp: data.stamp, isNew: data.isNew };
+}
+
+/** 引き継ぎコードを使って別端末のアカウントに切り替える */
+export async function transferAccount(
+  code: string,
+): Promise<{ ok: true; name: string } | { ok: false; error: string }> {
+  try {
+    const res = await fetch("/api/player/transfer", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code }),
+      cache: "no-store",
+    });
+    const data = (await res.json().catch(() => ({}))) as PlayerSnapshot & { error?: string };
+    if (!res.ok) {
+      return {
+        ok: false,
+        error:
+          res.status === 503
+            ? "データベースがまだ設定されていません"
+            : data.error || "引き継ぎに失敗しました",
+      };
+    }
+    applySnapshot(data);
+    const nextName = typeof data.name === "string" ? data.name : "";
+    localStorage.setItem(NAME_KEY, nextName);
+    return { ok: true, name: nextName };
+  } catch {
+    return { ok: false, error: "通信に失敗しました。少し待ってからもう一度試してください" };
+  }
 }

@@ -7,15 +7,16 @@ import { findOpponent } from "@/lib/matchmaking";
 import { createId, isOnline, joinRoom, type Member, type Room } from "@/lib/room";
 import { initSound, playSound, playTrack } from "@/lib/sound";
 import { useDesktop } from "@/lib/useDesktop";
-import { claimDaily, earn, LOADING, rewardFor, useWallet } from "@/lib/wallet";
+import { claimDailyAsync, earnMatchReward, initAccount, LOADING, saveName, useWallet } from "@/lib/wallet";
+import AccountPanel from "./AccountPanel";
 import Battle from "./Battle";
 import Gacha from "./Gacha";
 import { PlayIcon } from "./icons";
 import SoundControl from "./SoundControl";
 import TitleStage from "./TitleStage";
 
-/** home → versus（だれと対戦するか）→ friend（合言葉）、home → gacha */
-type Screen = "home" | "versus" | "friend" | "gacha";
+/** home → versus（だれと対戦するか）→ friend（合言葉）、home → gacha / account */
+type Screen = "home" | "versus" | "friend" | "gacha" | "account";
 
 const NAME_KEY = "itoken-name";
 const JOIN_TIMEOUT = 12_000;
@@ -23,9 +24,7 @@ const JOIN_TIMEOUT = 12_000;
 const online1v1: MatchEvents = {
   onSound: playSound,
   onFinish(result, count) {
-    const coins = rewardFor(result, count);
-    earn(coins);
-    return coins;
+    return earnMatchReward(result, count);
   },
 };
 const practice: MatchEvents = { onSound: playSound, onFinish: () => 0 };
@@ -89,6 +88,7 @@ export default function Game() {
     /* eslint-enable react-hooks/set-state-in-effect */
     playTrack("title");
     isOnline().then(setOnline, () => {});
+    void initAccount((syncedName) => setName(syncedName));
     return () => {
       stop();
       search.current?.abort();
@@ -97,14 +97,19 @@ export default function Game() {
 
   // 開いたときと、日付をまたいで画面に戻ってきたときに、その日のコインを渡す
   useEffect(() => {
+    let active = true;
     const claim = () => {
       if (document.hidden) return;
-      const coins = claimDaily();
-      if (coins) setBonus(coins);
+      void claimDailyAsync().then((coins) => {
+        if (active && coins) setBonus(coins);
+      });
     };
     claim();
     document.addEventListener("visibilitychange", claim);
-    return () => document.removeEventListener("visibilitychange", claim);
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", claim);
+    };
   }, []);
   useEffect(() => {
     if (!bonus) return;
@@ -113,8 +118,7 @@ export default function Game() {
   }, [bonus]);
 
   const player = (): Member => {
-    const trimmed = name.trim().slice(0, 12);
-    localStorage.setItem(NAME_KEY, trimmed);
+    const trimmed = saveName(name);
     return { id: createId(), name: trimmed || "名無し" };
   };
 
@@ -216,6 +220,11 @@ export default function Game() {
           </section>
         ) : screen === "gacha" ? (
           <Gacha onClose={() => setScreen("home")} />
+        ) : screen === "account" ? (
+          <AccountPanel
+            onClose={() => setScreen("home")}
+            onTransferred={(nextName) => setName(nextName)}
+          />
         ) : screen === "versus" ? (
           <section className="card">
             <h2>だれと対戦する？</h2>
@@ -258,7 +267,13 @@ export default function Game() {
           <section className="home">
             <label className="name">
               なまえ
-              <input value={name} maxLength={12} placeholder="名無し" onChange={(e) => setName(e.target.value)} />
+              <input
+                value={name}
+                maxLength={12}
+                placeholder="名無し"
+                onChange={(e) => setName(e.target.value)}
+                onBlur={() => saveName(name)}
+              />
             </label>
             <button className="play" onClick={() => setScreen("versus")}>
               <span>
@@ -277,6 +292,9 @@ export default function Game() {
                 スタンプガチャ
               </button>
             </div>
+            <button className="plain account-link" onClick={() => setScreen("account")}>
+              データ引き継ぎ
+            </button>
           </section>
         )}
         {error && (
