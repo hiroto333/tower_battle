@@ -1,0 +1,38 @@
+-- いとけんタワーバトル: ユーザーデータ用テーブル定義
+-- Supabase ダッシュボードの SQL Editor でこのファイルの内容をそのまま実行してください。
+
+create table if not exists public.players (
+  id uuid primary key default gen_random_uuid(),
+  transfer_code text not null unique,
+  name text not null default '',
+  coins integer not null default 100 check (coins >= 0),
+  daily_day text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.player_tokens (
+  token_hash text primary key,
+  player_id uuid not null references public.players(id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists player_tokens_player_id_idx
+  on public.player_tokens (player_id);
+
+create table if not exists public.player_stamps (
+  player_id uuid not null references public.players(id) on delete cascade,
+  stamp_name text not null,
+  count integer not null default 1 check (count > 0),
+  obtained_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  primary key (player_id, stamp_name)
+);
+
+-- ブラウザからの直接読み書きを防ぎ、Next.js の API Route（service_role）経由のみ許可する
+alter table public.players enable row level security;
+alter table public.player_tokens enable row level security;
+alter table public.player_stamps enable row level security;
+
+grant usage on schema public to service_role;
+grant all on table public.players, public.player_tokens, public.player_stamps to service_role;

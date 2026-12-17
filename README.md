@@ -45,9 +45,9 @@ http://localhost:3000 を開きます。`ABLY_API_KEY` がなくても、同じ�
 
 ## コインとガチャ
 
-最初に 100 コインもらえ、ガチャは 1 回 10 コインです。オンライン対戦で勝つと 10 コイン、負けると 3 コイン増えます。2 日目からは、その日はじめて開いたときに 10 コインもらえます。数字は `src/lib/wallet.ts` で変えられます。
+最初に 100 コインもらえ、ガチャは 1 回 10 コインです。オンライン対戦で勝つと 10 コイン、負けると 3 コイン増えます。2 日目からは、その日はじめて開いたときに 10 コインもらえます。数字は `src/lib/wallet-rules.ts` で変えられます。
 
-コインとスタンプは各自のブラウザに保存されます。別の端末には引き継がれず、ブラウザのデータを消すと最初からになります。
+Supabase を設定すると、名前・コイン・所持スタンプがデータベースに保存され、タイトル画面の「データ引き継ぎ」から別端末と共有できます（未設定時は各自のブラウザに保存されます）。
 
 ## BGM を入れる
 
@@ -66,11 +66,20 @@ http://localhost:3000 を開きます。`ABLY_API_KEY` がなくても、同じ�
 2. `.env.example` を `.env.local` という名前でコピーし、`ABLY_API_KEY=` の後ろに貼ります。
 3. `npm run dev` を起動し直します。
 
+## データベース（Supabase）を有効にする
+
+名前・コイン・所持スタンプをデータベースに保存し、引き継ぎコードで別端末と共有できるようにします。
+
+1. [Supabase](https://supabase.com) で無料プロジェクトを作成します。
+2. 左メニューの「SQL Editor」を開き、`supabase/schema.sql` の内容を貼り付けて実行（Run）します。
+3. 「Project Settings → API」から **Project URL** と **`service_role` キー（secret）** をコピーします。
+4. `.env.local` に `SUPABASE_URL=` と `SUPABASE_SERVICE_ROLE_KEY=` を設定し、`npm run dev` を起動し直します（`NEXT_PUBLIC_` は付けないでください）。
+
 ## Vercel にデプロイする
 
 1. このフォルダを GitHub リポジトリに push します。写真が入るので、リポジトリは非公開をおすすめします。
 2. Vercel の「Add New → Project」でそのリポジトリを選びます。設定は変更不要です。
-3. Environment Variables に `ABLY_API_KEY` を追加して Deploy を押します。
+3. Environment Variables に `ABLY_API_KEY`（およびデータベースを使う場合は `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY`）を追加して Deploy を押します。
 
 写真や BGM を差し替えたときは、push すれば自動で反映されます。
 
