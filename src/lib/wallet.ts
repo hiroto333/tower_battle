@@ -3,14 +3,15 @@ import { stamps, type Rarity, type Stamp } from "./assets";
 import type { Result } from "./match";
 
 export const FIRST_COINS = 100;
+export const DAILY_COINS = 10;
 export const GACHA_COST = 10;
 const WIN_COINS = 10;
 const LOSE_COINS = 3;
 /** レア度ごとの出やすさ。画像がないレア度は抽選から外れる */
 const WEIGHTS: Record<Rarity, number> = { N: 70, R: 25, SR: 5 };
 
-/** 持っているコインと、スタンプ名ごとの枚数。各自のブラウザに保存する */
-export type Wallet = { coins: number; stamps: Record<string, number> };
+/** 持っているコインと、スタンプ名ごとの枚数、最後に毎日のコインをもらった日。各自のブラウザに保存する */
+export type Wallet = { coins: number; stamps: Record<string, number>; day?: string };
 
 const KEY = "itoken-wallet";
 const INITIAL: Wallet = { coins: FIRST_COINS, stamps: {} };
@@ -26,7 +27,11 @@ function parse(raw: string | null): Wallet {
     const data = JSON.parse(raw ?? "null");
     if (!isCount(data?.coins)) return INITIAL;
     const owned = Object.entries(data.stamps ?? {}).filter((e): e is [string, number] => isCount(e[1]));
-    return { coins: data.coins, stamps: Object.fromEntries(owned) };
+    return {
+      coins: data.coins,
+      stamps: Object.fromEntries(owned),
+      day: typeof data.day === "string" ? data.day : undefined,
+    };
   } catch {
     return INITIAL;
   }
@@ -61,6 +66,20 @@ export function earn(coins: number) {
   write({ ...wallet, coins: wallet.coins + coins });
 }
 
+/**
+ * その日はじめて開いたときのコインを受け取り、もらえた枚数を返す。
+ * はじめて遊ぶ日は、最初のコインだけを渡す。
+ */
+export function claimDaily(): number {
+  const now = new Date();
+  const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].join("-");
+  const wallet = read();
+  if (wallet.day === day) return 0;
+  const coins = wallet === INITIAL ? 0 : DAILY_COINS;
+  write({ ...wallet, coins: wallet.coins + coins, day });
+  return coins;
+}
+
 /** 始まってすぐ退出してコインを稼げないよう、落ちて決着した対戦か、2 手以上進んだ対戦だけを数える */
 export function rewardFor({ outcome, reason }: Result, count: number): number {
   if (reason !== "fell" && count < 2) return 0;
@@ -86,6 +105,7 @@ export function pull(): { stamp: Stamp; isNew: boolean } | null {
   const stamp = pool[Math.floor(Math.random() * pool.length)];
   const count = wallet.stamps[stamp.name] ?? 0;
   write({
+    ...wallet,
     coins: wallet.coins - GACHA_COST,
     stamps: { ...wallet.stamps, [stamp.name]: count + 1 },
   });

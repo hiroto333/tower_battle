@@ -511,6 +511,11 @@ h2 {
   background: #ffd84d;
 }
 
+.bonus {
+  color: var(--pink-text);
+  font-size: 14px;
+}
+
 .reward {
   margin-top: 8px;
   -webkit-text-stroke: 0;

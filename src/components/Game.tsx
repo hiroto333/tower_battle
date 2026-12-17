@@ -7,7 +7,7 @@ import { findOpponent } from "@/lib/matchmaking";
 import { createId, isOnline, joinRoom, type Member, type Room } from "@/lib/room";
 import { initSound, isMuted, playSound, playTrack, setMuted } from "@/lib/sound";
 import { useDesktop } from "@/lib/useDesktop";
-import { earn, LOADING, rewardFor, useWallet } from "@/lib/wallet";
+import { claimDaily, earn, LOADING, rewardFor, useWallet } from "@/lib/wallet";
 import Battle from "./Battle";
 import Gacha from "./Gacha";
 import { PlayIcon, SoundIcon } from "./icons";
@@ -73,6 +73,7 @@ export default function Game() {
   const [error, setError] = useState("");
   const [screen, setScreen] = useState<Screen>("home");
   const wallet = useWallet();
+  const [bonus, setBonus] = useState(0);
   const desktop = useDesktop();
   const [copied, setCopied] = useState(false);
   const search = useRef<AbortController | null>(null);
@@ -92,6 +93,24 @@ export default function Game() {
     return () => {
       stop();
       search.current?.abort();
+    };
+  }, []);
+
+  // 開いたときと、日付をまたいで画面に戻ってきたときに、その日のコインを渡す
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const claim = () => {
+      if (document.hidden) return;
+      const coins = claimDaily();
+      if (!coins) return;
+      setBonus(coins);
+      timer = setTimeout(() => setBonus(0), 6000);
+    };
+    claim();
+    document.addEventListener("visibilitychange", claim);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", claim);
     };
   }, []);
 
@@ -168,6 +187,11 @@ export default function Game() {
           <p className="coins" aria-label={`${wallet.coins} コイン`}>
             <i />
             {wallet.coins}
+            {bonus > 0 && (
+              <b className="bonus" role="status">
+                今日の +{bonus}
+              </b>
+            )}
           </p>
         )}
       </div>
