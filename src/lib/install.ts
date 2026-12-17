@@ -19,12 +19,16 @@ let deferred: InstallPromptEvent | null = null;
 let installed = false;
 let cache: InstallState = NONE;
 
-function detect(): InstallState["platform"] {
-  if (installed) return null;
-  const standalone =
+/** ホーム画面のアイコンから開いているか */
+export function isStandalone(): boolean {
+  return (
     matchMedia("(display-mode: standalone)").matches ||
-    (navigator as Navigator & { standalone?: boolean }).standalone === true;
-  if (standalone) return null;
+    (navigator as Navigator & { standalone?: boolean }).standalone === true
+  );
+}
+
+function detect(): InstallState["platform"] {
+  if (installed || isStandalone()) return null;
   const ua = navigator.userAgent;
   // iPad は Mac と同じ名乗りをするので、タッチできるかで見分ける
   if (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return "ios";

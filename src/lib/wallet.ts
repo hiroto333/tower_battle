@@ -27,6 +27,20 @@ let cache: { raw: string | null; wallet: Wallet } = { raw: null, wallet: INITIAL
 let accountState: AccountInfo = INITIAL_ACCOUNT;
 let initPromise: Promise<AccountInfo> | null = null;
 
+let fresh: boolean | null = null;
+
+/**
+ * このブラウザで初めて開いたか（アカウントもコインもまだない）。最初に調べたときの答えを覚えておく。
+ * iPhone ではホーム画面に追加したアプリと Safari でデータが別なので、追加したアプリは最初これが true になる。
+ */
+export function isFreshBrowser(): boolean {
+  fresh ??= localStorage.getItem(TOKEN_KEY) === null && localStorage.getItem(KEY) === null;
+  return fresh;
+}
+
+// 何かを保存する前に調べておく
+if (typeof window !== "undefined") isFreshBrowser();
+
 const isCount = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
 
 function todayString() {
