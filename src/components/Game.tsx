@@ -11,6 +11,7 @@ import {
 } from "@/lib/brawl";
 import { Match, type MatchEvents } from "@/lib/match";
 import { findOpponent } from "@/lib/matchmaking";
+import { recordSolo } from "@/lib/records";
 import { createId, isOnline, joinRoom, type Member, type Room } from "@/lib/room";
 import { initSound, playSound, playTrack } from "@/lib/sound";
 import { useDesktop } from "@/lib/useDesktop";
@@ -44,7 +45,13 @@ const onlineMatchEvents: MatchEvents = {
     return earnMatchReward(result, count);
   },
 };
-const practice: MatchEvents = { onSound: playSound, onFinish: () => 0 };
+const practice: MatchEvents = {
+  onSound: playSound,
+  onFinish(_result, count, height) {
+    recordSolo(count, height);
+    return 0;
+  },
+};
 
 /** 参加者が専用の部屋に集まったら対戦を始める。誰も来なければ null */
 async function openMatch(

@@ -608,6 +608,20 @@ h2 {
   font-size: 14px;
 }
 
+.best-mark {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 2px 16px;
+  border-radius: 999px;
+  background: var(--sun);
+  color: var(--ink);
+  -webkit-text-stroke: 0;
+}
+
+.best-line {
+  font-size: 15px;
+}
+
 .reward {
   margin-top: 8px;
   -webkit-text-stroke: 0;

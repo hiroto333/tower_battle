@@ -5,6 +5,7 @@ import { stamps, stickers } from "@/lib/assets";
 import type { Match, View } from "@/lib/match";
 import { radiusOf } from "@/lib/physics";
 import { fitCanvas, loadImages, Renderer } from "@/lib/render";
+import { useBest } from "@/lib/records";
 import { playTrack } from "@/lib/sound";
 import { useDesktop } from "@/lib/useDesktop";
 import { useWallet } from "@/lib/wallet";
@@ -399,6 +400,9 @@ function ResultPanel({ match, view, onExit, stampButton }: ResultProps) {
   const { outcome, reason, loser } = view.result!;
   const solo = match.isSolo();
   const brawl = match.isBrawl();
+  const best = useBest();
+  // 終わった時点で記録は保存済みなので、自己ベストと同じなら今回が最高
+  const topRecord = solo && best !== null && best.count === view.count && best.height === view.height;
   const heading = { win: "勝ち！", lose: "負け…", done: "崩れた！", aborted: "通信エラー" }[outcome];
   const detail =
     outcome === "win" && reason === "fell" && brawl && loser
@@ -421,6 +425,16 @@ function ResultPanel({ match, view, onExit, stampButton }: ResultProps) {
         <p>
           {view.count} 個、{view.height.toFixed(1)} m
         </p>
+        {topRecord ? (
+          <p className="best-mark">自己ベスト！</p>
+        ) : (
+          solo &&
+          best && (
+            <p className="best-line">
+              自己ベスト {best.count} 個、{best.height.toFixed(1)} m
+            </p>
+          )
+        )}
         {view.reward > 0 && (
           <p className="reward">
             <span className="coins">

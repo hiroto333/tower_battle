@@ -83,7 +83,7 @@ function applySnapshot(data: PlayerSnapshot) {
   }
 }
 
-function authHeaders(): HeadersInit {
+export function authHeaders(): HeadersInit {
   const token = localStorage.getItem(TOKEN_KEY);
   return token
     ? { "Content-Type": "application/json", Authorization: `Bearer ${token}` }
@@ -160,6 +160,11 @@ export async function initAccount(onNameSync?: (name: string) => void): Promise<
     }
   })();
   return initPromise;
+}
+
+/** データベースのアカウントとつながっているか */
+export function isSynced(): boolean {
+  return accountState.status === "synced" && !!localStorage.getItem(TOKEN_KEY);
 }
 
 export function earn(coins: number) {
