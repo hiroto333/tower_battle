@@ -17,6 +17,8 @@ const STAMP_SIZE = 320;
 const RARITIES = ["N", "R", "SR"];
 const AUDIO = /\.(mp3|m4a|ogg|wav)$/i;
 const TRACKS = ["title", "battle", "result", "bgm"];
+/** ホーム画面のアイコンに使うステッカー。見つからなければ最初の 1 枚を使う */
+const ICON_STICKER = "つんつん男";
 
 async function list(dir) {
   const names = await readdir(path.join(ROOT, dir)).catch(() => []);
@@ -245,6 +247,7 @@ async function buildSticker(file) {
   await writeFile(path.join(ROOT, "public", src), webp);
   return {
     opaque: photo.opaque,
+    image: webp,
     sticker: {
       name,
       src,
@@ -256,6 +259,65 @@ async function buildSticker(file) {
       polys: polys.map((p) => p.map(([x, y]) => [r((x - cx) * unit), r((cy - y) * unit)]).reverse()),
     },
   };
+}
+
+/**
+ * ホーム画面のアイコン。ゲームと同じ空と地面の上に、白フチ付きのステッカーを立たせる。
+ * scale を小さくすると絵が中央に寄る（Android の丸や角丸に切られても欠けない「maskable」用）。
+ */
+async function buildIcon(sticker, size, scale = 1) {
+  const S = 1024;
+  const c = S / 2;
+  const at = (v) => c + (v - c) * scale;
+  const groundTop = at(800);
+  const groundL = at(150);
+  const groundR = at(874);
+  const teeth = [];
+  const n = 9;
+  for (let i = 0; i <= n; i++) {
+    const x = groundL + ((groundR - groundL) * i) / n;
+    teeth.push(`${x},${groundTop + 40 * scale}`);
+    if (i < n) teeth.push(`${x + (groundR - groundL) / n / 2},${groundTop + (i % 3 === 1 ? 150 : 110) * scale}`);
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}">
+    <defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1fb2ee"/><stop offset="1" stop-color="#7fdcff"/>
+    </linearGradient></defs>
+    <rect width="${S}" height="${S}" fill="url(#sky)"/>
+    <circle cx="${at(850)}" cy="${at(170)}" r="${110 * scale}" fill="#ffd95e"/>
+    <g fill="#fff" opacity="0.95">
+      <ellipse cx="${at(200)}" cy="${at(260)}" rx="${120 * scale}" ry="${44 * scale}"/>
+      <circle cx="${at(170)}" cy="${at(232)}" r="${48 * scale}"/>
+      <circle cx="${at(232)}" cy="${at(222)}" r="${58 * scale}"/>
+    </g>
+    <polygon points="${groundL},${groundTop} ${groundR},${groundTop} ${teeth.reverse().join(" ")}" fill="#1f9d3a"/>
+    <rect x="${groundL}" y="${groundTop}" width="${groundR - groundL}" height="${40 * scale}" fill="#4cc95c"/>
+  </svg>`;
+
+  // 透明な余白を落としてから、地面に立つ大きさにそろえる
+  const box = { width: Math.round(680 * scale), height: Math.round(620 * scale) };
+  const figure = await sharp(await sharp(sticker).trim().toBuffer())
+    .resize({ ...box, fit: "inside" })
+    .png()
+    .toBuffer();
+  const { width, height } = await sharp(figure).metadata();
+  const left = Math.round(c - width / 2);
+  const top = Math.round(groundTop + 6 * scale - height);
+  const shadow = await sharp(figure)
+    .ensureAlpha()
+    .linear([0, 0, 0, 0.35], [0, 0, 0, 0])
+    .blur(10)
+    .toBuffer();
+  // sharp は縮小を重ね合わせより先に行うので、重ねてから別に縮める
+  const scene = await sharp(Buffer.from(svg))
+    .composite([
+      { input: shadow, left: left + 10, top: top + 12 },
+      { input: figure, left, top },
+    ])
+    .flatten({ background: "#27bdf2" })
+    .png()
+    .toBuffer();
+  return sharp(scene).resize(size, size).png().toBuffer();
 }
 
 /**
@@ -298,7 +360,8 @@ async function buildStamp(file) {
 await rm(path.join(ROOT, "public/stickers"), { recursive: true, force: true });
 await rm(path.join(ROOT, "public/audio"), { recursive: true, force: true });
 await rm(path.join(ROOT, "public/stamps"), { recursive: true, force: true });
-for (const d of ["public/stickers", "public/audio", "public/stamps", "src/generated"])
+await rm(path.join(ROOT, "public/icons"), { recursive: true, force: true });
+for (const d of ["public/stickers", "public/audio", "public/stamps", "public/icons", "src/generated"])
   await mkdir(path.join(ROOT, d), { recursive: true });
 
 const dir = "assets/stickers";
@@ -308,16 +371,29 @@ for (const n of placed.filter((n) => !IMAGE.test(n)))
 const files = placed.filter((n) => IMAGE.test(n));
 
 const stickers = [];
+const images = new Map();
 for (const n of files) {
   try {
-    const { sticker, opaque } = await buildSticker(path.join(ROOT, dir, n));
+    const { sticker, opaque, image } = await buildSticker(path.join(ROOT, dir, n));
     stickers.push(sticker);
+    images.set(sticker.name, image);
     if (opaque) console.warn(`⚠ ${n}: 背景が透明ではないので、四角いステッカーになります`);
   } catch (e) {
     console.warn(`⚠ ${n}: 読み込めませんでした（${e.message}）`);
   }
 }
 if (!stickers.length) throw new Error("assets/stickers に使える画像が 1 枚もありません");
+
+// ホーム画面のアイコン（名前は src/app/manifest.ts と layout.tsx で使う）
+if (!images.has(ICON_STICKER)) console.warn(`⚠ アイコン用のステッカー「${ICON_STICKER}」がないので、${stickers[0].name}を使います`);
+const iconSource = images.get(ICON_STICKER) ?? images.get(stickers[0].name);
+for (const [file, size, scale] of [
+  ["icon-192.png", 192, 1],
+  ["icon-512.png", 512, 1],
+  ["apple-icon.png", 180, 1],
+  ["maskable-512.png", 512, 0.78],
+])
+  await writeFile(path.join(ROOT, "public/icons", file), await buildIcon(iconSource, size, scale));
 
 // スタンプは名前を ID として使う（画像を差し替えても、持っている人の分は残る）
 const stamps = [];
