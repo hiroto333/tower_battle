@@ -9,7 +9,9 @@ import {
   type BrawlLobby,
   type BrawlStart,
 } from "@/lib/brawl";
-import { CPU_MEMBER, Match, type MatchEvents } from "@/lib/match";
+import { type CpuMode } from "@/lib/cpu";
+import { CpuBattleEngine, RACE_GOAL_HEIGHT } from "@/lib/cpu-battle";
+import { Match, type MatchEvents } from "@/lib/match";
 import { findOpponent } from "@/lib/matchmaking";
 import { createId, isOnline, joinRoom, type Member, type Room } from "@/lib/room";
 import { initSound, playSound, playTrack } from "@/lib/sound";
@@ -25,13 +27,14 @@ import {
 } from "@/lib/wallet";
 import AccountPanel from "./AccountPanel";
 import Battle from "./Battle";
+import CpuBattle from "./CpuBattle";
 import Gacha from "./Gacha";
 import { PlayIcon } from "./icons";
 import SoundControl from "./SoundControl";
 import TitleStage from "./TitleStage";
 
-/** home → versus（だれと対戦するか）→ friend（1対1合言葉）/ brawl（乱戦合言葉）、home → gacha / account */
-type Screen = "home" | "versus" | "friend" | "brawl" | "gacha" | "account";
+/** home → versus（だれと対戦するか）→ friend / brawl / cpu、home → gacha / account */
+type Screen = "home" | "versus" | "friend" | "brawl" | "cpu" | "gacha" | "account";
 
 type BrawlWaiting = {
   code: string;
@@ -128,6 +131,7 @@ export default function Game() {
   const [waiting, setWaiting] = useState<{ code: string | null } | null>(null);
   const [brawl, setBrawl] = useState<BrawlWaiting | null>(null);
   const [match, setMatch] = useState<Match | null>(null);
+  const [cpuBattle, setCpuBattle] = useState<CpuBattleEngine | null>(null);
   const [error, setError] = useState("");
   const [screen, setScreen] = useState<Screen>("home");
   const wallet = useWallet();
@@ -327,14 +331,15 @@ export default function Game() {
     setBrawl(null);
   }
 
-  function startCpu() {
+  function startCpu(mode: CpuMode) {
     const me = player();
-    setMatch(new Match(stickers, createId(), me, [me, CPU_MEMBER], null, cpuMatchEvents));
+    setCpuBattle(new CpuBattleEngine(stickers, createId(), me, mode, cpuMatchEvents));
   }
 
   function exit() {
     match?.leave();
     setMatch(null);
+    setCpuBattle(null);
     playTrack("title");
   }
 
@@ -350,6 +355,7 @@ export default function Game() {
 
   const soundButton = <SoundControl />;
 
+  if (cpuBattle) return <CpuBattle battle={cpuBattle} onExit={exit} soundButton={soundButton} />;
   if (match) return <Battle match={match} onExit={exit} soundButton={soundButton} />;
 
   const cleanCode = code.normalize("NFKC").trim().slice(0, 20);
@@ -468,11 +474,26 @@ export default function Game() {
               みんなで乱戦（最大 {MAX_BRAWL_PLAYERS} 人）
               <small>同じ合言葉の部屋に集まって対戦</small>
             </button>
-            <button className="choice" onClick={startCpu}>
+            <button className="choice" onClick={() => setScreen("cpu")}>
               CPU と対戦
-              <small>撃破で 👑 王冠バッジ獲得！CPU と 1 対 1</small>
+              <small>ランダム地形・2 分割画面で CPU に挑む（撃破で 👑 獲得）</small>
             </button>
             <button className="plain" onClick={() => setScreen("home")}>
+              もどる
+            </button>
+          </section>
+        ) : screen === "cpu" ? (
+          <section className="card">
+            <h2>CPU 戦のルールを選ぶ</h2>
+            <button className="choice" onClick={() => startCpu("race")}>
+              急がば回れモード
+              <small>何度落としても OK！先に {RACE_GOAL_HEIGHT}m に届いた方が勝ち</small>
+            </button>
+            <button className="choice" onClick={() => startCpu("endurance")}>
+              耐久モード
+              <small>1 手ずつ同じ個数を積み、落とさず耐え抜いた方が勝ち</small>
+            </button>
+            <button className="plain" onClick={() => setScreen("versus")}>
               もどる
             </button>
           </section>

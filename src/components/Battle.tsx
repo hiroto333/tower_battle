@@ -152,7 +152,6 @@ export default function Battle({ match, onExit, soundButton }: Props) {
   useEffect(() => playTrack(over ? "result" : "battle"), [over]);
 
   const solo = match.isSolo();
-  const offline = match.isOffline();
   const brawl = match.isBrawl();
   const peerName = match.peer?.name ?? "";
   const turnText = error
@@ -180,7 +179,7 @@ export default function Battle({ match, onExit, soundButton }: Props) {
       <RotateIcon />
     </button>
   );
-  const stampButton = !offline && stamps.length > 0 && (
+  const stampButton = !solo && stamps.length > 0 && (
     <button
       className="round stamp-button"
       aria-label="スタンプを送る"
@@ -198,7 +197,7 @@ export default function Battle({ match, onExit, soundButton }: Props) {
       title="やめる"
       onClick={() => {
         const message = brawl ? "対戦から抜けますか？" : "対戦をやめますか？ 相手の勝ちになります";
-        if (over || offline || confirm(message)) onExit();
+        if (over || solo || confirm(message)) onExit();
       }}
     >
       <ExitIcon />
@@ -416,10 +415,8 @@ function StampPicker({ onPick, onClose }: { onPick: (name: string) => void; onCl
 type ResultProps = { match: Match; view: View; onExit: () => void; stampButton: ReactNode };
 
 function ResultPanel({ match, view, onExit, stampButton }: ResultProps) {
-  const wallet = useWallet();
   const { outcome, reason, loser } = view.result!;
   const solo = match.isSolo();
-  const cpu = match.isCpu();
   const brawl = match.isBrawl();
   const heading = { win: "勝ち！", lose: "負け…", done: "崩れた！", aborted: "通信エラー" }[outcome];
   const detail =
@@ -443,11 +440,6 @@ function ResultPanel({ match, view, onExit, stampButton }: ResultProps) {
         <p>
           {view.count} 個、{view.height.toFixed(1)} m
         </p>
-        {cpu && outcome === "win" && (
-          <p className="cpu-victory-badge">
-            👑 CPU撃破！{wallet.cpuWins > 1 ? `（通算 ${wallet.cpuWins} 勝）` : "王冠バッジ獲得！"}
-          </p>
-        )}
         {view.reward > 0 && (
           <p className="reward">
             <span className="coins">
