@@ -43,11 +43,11 @@ export function createRandomStage(seed: number): StageShape {
   const flip = Math.abs(Math.floor(seed / 6)) % 2 === 0 ? 1 : -1;
 
   if (kind === 0) {
-    // 狭い台
-    const half = 2.15;
+    // 広い台
+    const half = 4.2;
     return {
-      id: "narrow",
-      label: "狭い台",
+      id: "wide",
+      label: "広い台",
       polys: [rectPoly(-half, -STAGE_THICK, half, 0)],
       minX: -half,
       maxX: half,
@@ -167,6 +167,7 @@ export class Tower {
   landed = false;
   private world = new World({ gravity: { x: 0, y: -13 }, allowSleep: true });
   private calm = 0;
+  private droppedAny = false;
 
   constructor(private stickers: Sticker[], stage: StageShape | null = null) {
     this.stage = stage;
@@ -207,6 +208,7 @@ export class Tower {
     this.simTime = 0;
     this.calm = 0;
     this.landed = false;
+    this.droppedAny = false;
   }
 
   /** 1 ステップ進める。決着がついたら結果を返す */
@@ -250,6 +252,7 @@ export class Tower {
         dropped++;
       }
     }
+    if (dropped > 0) this.droppedAny = true;
     if (!this.pieces.length) return { state: "settled", dropped };
 
     let still = true;
@@ -258,7 +261,11 @@ export class Tower {
       if (body.getLinearVelocity().length() > 0.06 || Math.abs(body.getAngularVelocity()) > 0.06)
         still = false;
     }
-    this.calm = still && (this.landed || dropped > 0) ? this.calm + STEP : 0;
+    // 台にもタワーにも触れず外へ捨てた場合は、落ちきった瞬間に即次のステッカーへ進む
+    if (!this.landed && this.droppedAny && still) {
+      return { state: "settled", dropped };
+    }
+    this.calm = still && (this.landed || this.droppedAny) ? this.calm + STEP : 0;
     const done = this.calm > 0.4 || this.simTime > MAX_SIM;
     return { state: done ? "settled" : "moving", dropped };
   }
