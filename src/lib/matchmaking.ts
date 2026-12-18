@@ -33,7 +33,9 @@ export async function findOpponent(
         const peer = others.find((m) => !skipped.has(m.id));
         if (!peer) return;
         offer = { matchId: createId(), peer };
-        room.publish("offer", { to: peer.id, matchId: offer.matchId, name: me.name }).catch(reject);
+        room
+          .publish("offer", { to: peer.id, matchId: offer.matchId, name: me.name, crown: me.crown })
+          .catch(reject);
         timer = setTimeout(() => {
           skipped.add(peer.id);
           offer = null;
@@ -52,11 +54,19 @@ export async function findOpponent(
           propose();
         },
         onMessage(from, type, data) {
-          const d = data as { to?: string; matchId?: string; name?: string };
+          const d = data as { to?: string; matchId?: string; name?: string; crown?: unknown };
           if (done || d?.to !== me.id || !d.matchId) return;
           if (type === "offer") {
             done = true;
-            const found = { matchId: d.matchId, peer: { id: from, name: String(d.name ?? "") } };
+            const crown = Number(d.crown);
+            const found = {
+              matchId: d.matchId,
+              peer: {
+                id: from,
+                name: String(d.name ?? ""),
+                crown: Number.isSafeInteger(crown) && crown > 0 ? crown : undefined,
+              },
+            };
             // 入室が終わる前に申し込みが届くことがあるので、入室を待ってから返事をする
             joined
               .then((r) => r.publish("accept", { to: from, matchId: d.matchId }))

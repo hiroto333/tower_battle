@@ -1,7 +1,7 @@
 // 通信の土台。ABLY_API_KEY があれば Ably、なければ同じブラウザのタブ同士でつなぐ。
 import type { PresenceMessage, PubSubClient } from "@ably/pubsub-device";
 
-export type Member = { id: string; name: string };
+export type Member = { id: string; name: string; crown?: number };
 export type Handlers = {
   onMessage(from: string, type: string, data: unknown): void;
   onMembers(members: Member[]): void;
@@ -102,7 +102,17 @@ async function enterAbly(name: string, me: Member, handlers: Handlers, onClosed:
   let open = true;
   const refresh = async () => {
     const list: PresenceMessage[] = await channel.presence.get();
-    if (open) handlers.onMembers(list.map((m) => ({ id: String(m.data?.id), name: String(m.data?.name ?? "") })));
+    if (open)
+      handlers.onMembers(
+        list.map((m) => {
+          const crown = Number(m.data?.crown);
+          return {
+            id: String(m.data?.id),
+            name: String(m.data?.name ?? ""),
+            crown: Number.isSafeInteger(crown) && crown > 0 ? crown : undefined,
+          };
+        }),
+      );
   };
   const onPresence = () => void refresh().catch(() => {});
   await channel.subscribe((m) => {

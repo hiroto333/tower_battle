@@ -1,6 +1,10 @@
 import type { Sticker } from "./assets";
+import { CpuPlanner, type CpuDecision, type FrozenPiece } from "./cpu";
 import { spawnHeight, STEP, Tower, type Pose } from "./physics";
 import type { Member, Room } from "./room";
+
+export const CPU_ID = "__cpu__";
+export const CPU_MEMBER: Member = { id: CPU_ID, name: "CPU" };
 
 export const TURN_SECONDS = 30;
 const AIM_LIMIT = 4.6;
@@ -28,6 +32,7 @@ export type MatchEvents = {
 export type PlayerView = {
   id: string;
   name: string;
+  crown?: number;
   active: boolean;
   current: boolean;
   next: boolean;
@@ -56,7 +61,6 @@ export type Sound = "rotate" | "drop" | "land" | "win" | "lose" | "stamp" | "gac
 
 type Frame = { s: number; poses: Pose[]; landed: boolean; end?: "settled" | "fell" };
 type Aim = { round: number; turn: number; x: number; y: number; a: number };
-type FrozenPiece = { sticker: number; pose: Pose };
 
 function hash(text: string) {
   let h = 2166136261;
@@ -126,6 +130,12 @@ export class Match {
   private playback = 0;
   private playLanded = false;
   private topY = 0;
+  private cpuPlanner: CpuPlanner | null = null;
+  private cpuDecision: CpuDecision | null = null;
+  private cpuStepsLeft = 0;
+  private cpuRotateDir: 1 | -1 = 1;
+  private cpuRotateTimer = 0;
+  private cpuDropWait = 0;
 
   constructor(
     private stickers: Sticker[],
@@ -150,8 +160,20 @@ export class Match {
     return this.players.length <= 1;
   }
 
+  isCpu() {
+    return this.room === null && this.players.some((p) => p.id === CPU_ID);
+  }
+
+  isOffline() {
+    return this.room === null;
+  }
+
   isBrawl() {
     return this.players.length > 2;
+  }
+
+  private isCpuTurn() {
+    return this.isCpu() && this.currentPlayer().id === CPU_ID;
   }
 
   private activePlayers() {
@@ -201,10 +223,27 @@ export class Match {
     this.frames = [];
     this.topY = this.tower.top();
     this.spawnY = spawnHeight(this.topY, this.stickers[this.currentSticker()]);
+    this.cpuDecision = null;
+    this.cpuStepsLeft = 0;
+    this.cpuRotateTimer = 0;
+    this.cpuDropWait = 0;
+    this.cpuPlanner = this.isCpuTurn()
+      ? new CpuPlanner(
+          this.stickers,
+          this.frozenPieces,
+          this.currentSticker(),
+          this.stickerAt(this.turn + 1),
+          this.topY,
+        )
+      : null;
+  }
+
+  private stickerAt(turn: number) {
+    return hash(`${this.matchId}/${this.round}/${turn}`) % this.stickers.length;
   }
 
   currentSticker() {
-    return hash(`${this.matchId}/${this.round}/${this.turn}`) % this.stickers.length;
+    return this.stickerAt(this.turn);
   }
 
   isMine() {
@@ -237,7 +276,7 @@ export class Match {
 
   sendStamp(name: string) {
     const now = performance.now();
-    if (this.isSolo() || (this.stamps.mine && now - this.stamps.mine.at < STAMP_COOLDOWN)) return;
+    if (this.isOffline() || (this.stamps.mine && now - this.stamps.mine.at < STAMP_COOLDOWN)) return;
     this.stamps.mine = { name, at: now };
     this.send("stamp", { name });
     this.events.onSound("stamp");
@@ -245,7 +284,7 @@ export class Match {
 
   requestRematch() {
     if (!this.result || this.rematchIds.has(this.me.id)) return;
-    if (this.isSolo()) {
+    if (this.isOffline()) {
       this.round++;
       return this.begin();
     }
@@ -419,10 +458,14 @@ export class Match {
     const dt = Math.min(0.1, Math.max(0, (now - (this.lastTick || now)) / 1000));
     this.lastTick = now;
     if (this.phase === "over") return;
-    if (!this.isSolo()) this.checkConnection();
+    if (!this.isOffline()) this.checkConnection();
     if ((this.phase as View["phase"]) === "over") return;
 
     if (this.phase === "aim") {
+      if (this.isCpuTurn()) {
+        this.updateCpuAim(dt);
+        return;
+      }
       if (!this.canAct()) return;
       if (performance.now() - this.turnStart > TURN_SECONDS * 1000) return this.drop();
       if (now - this.lastSent > SEND_INTERVAL) {
@@ -431,8 +474,54 @@ export class Match {
       }
       return;
     }
-    if (this.isMine()) this.simulate(dt, now);
+    if (this.isMine() || this.isCpuTurn()) this.simulate(dt, now);
     else this.replay(dt);
+  }
+
+  private updateCpuAim(dt: number) {
+    if (!this.cpuDecision && this.cpuPlanner) {
+      const decided = this.cpuPlanner.work(11);
+      if (decided) {
+        this.cpuDecision = decided;
+        // 8 方向の最短回転方向を選ぶ（0..4 は右回り、5..7 は左回り）
+        if (decided.steps <= 4) {
+          this.cpuStepsLeft = decided.steps;
+          this.cpuRotateDir = 1;
+        } else {
+          this.cpuStepsLeft = 8 - decided.steps;
+          this.cpuRotateDir = -1;
+        }
+        this.cpuRotateTimer = 0.14;
+        this.cpuDropWait = 0.2;
+      }
+    }
+    // イントロ表示中は裏で計算だけ進めておき、開始後に動かす
+    if (performance.now() < this.turnStart || !this.cpuDecision) return;
+
+    if (this.cpuStepsLeft > 0) {
+      this.cpuRotateTimer -= dt;
+      if (this.cpuRotateTimer <= 0) {
+        this.aimAngle -= (this.cpuRotateDir * Math.PI) / 4;
+        this.cpuStepsLeft--;
+        this.cpuRotateTimer = 0.11;
+        this.events.onSound("rotate");
+      }
+    }
+
+    const dx = this.cpuDecision.x - this.aimX;
+    const maxMove = 6.5 * dt;
+    if (Math.abs(dx) <= maxMove) this.aimX = this.cpuDecision.x;
+    else this.aimX += Math.sign(dx) * maxMove;
+
+    if (this.cpuStepsLeft === 0 && this.aimX === this.cpuDecision.x) {
+      this.cpuDropWait -= dt;
+      if (this.cpuDropWait <= 0) {
+        // 仮想シミュレーションと完全一致させるため角度と位置を確定して落とす
+        this.aimX = this.cpuDecision.x;
+        this.aimAngle = this.cpuDecision.angle;
+        this.release(this.aim());
+      }
+    }
   }
 
   private sentAim = "";
@@ -556,6 +645,7 @@ export class Match {
       players: this.order.map((p) => ({
         id: p.id,
         name: p.name,
+        crown: p.crown,
         active: !this.leftIds.has(p.id),
         current: p.id === current.id,
         next: next !== null && p.id === next.id,
@@ -566,7 +656,7 @@ export class Match {
       height: Math.round(this.topY * 10) / 10,
       count: this.placedCount,
       intro: now < this.turnStart && this.turn === 0,
-      online: this.isSolo() || !!this.room?.connected(),
+      online: this.isOffline() || !!this.room?.connected(),
       result: this.result,
       reward: this.reward,
       stamps: { mine: recent(this.stamps.mine), peer: recent(this.stamps.peer) },
@@ -580,7 +670,7 @@ export class Match {
   }
 
   canRematch() {
-    if (this.isSolo()) return true;
+    if (this.isOffline()) return true;
     return this.result?.reason === "fell" && this.activePlayers().length >= 2;
   }
 }

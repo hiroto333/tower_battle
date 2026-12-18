@@ -9,12 +9,20 @@ import {
   type BrawlLobby,
   type BrawlStart,
 } from "@/lib/brawl";
-import { Match, type MatchEvents } from "@/lib/match";
+import { CPU_MEMBER, Match, type MatchEvents } from "@/lib/match";
 import { findOpponent } from "@/lib/matchmaking";
 import { createId, isOnline, joinRoom, type Member, type Room } from "@/lib/room";
 import { initSound, playSound, playTrack } from "@/lib/sound";
 import { useDesktop } from "@/lib/useDesktop";
-import { claimDailyAsync, earnMatchReward, initAccount, LOADING, saveName, useWallet } from "@/lib/wallet";
+import {
+  claimDailyAsync,
+  earnMatchReward,
+  getCpuWins,
+  initAccount,
+  LOADING,
+  saveName,
+  useWallet,
+} from "@/lib/wallet";
 import AccountPanel from "./AccountPanel";
 import Battle from "./Battle";
 import Gacha from "./Gacha";
@@ -41,7 +49,13 @@ const BRAWL_SETTLE_MS = 2_000;
 const onlineMatchEvents: MatchEvents = {
   onSound: playSound,
   onFinish(result, count) {
-    return earnMatchReward(result, count);
+    return earnMatchReward(result, count, "online");
+  },
+};
+const cpuMatchEvents: MatchEvents = {
+  onSound: playSound,
+  onFinish(result, count) {
+    return earnMatchReward(result, count, "cpu");
   },
 };
 const practice: MatchEvents = { onSound: playSound, onFinish: () => 0 };
@@ -173,7 +187,12 @@ export default function Game() {
 
   const player = (): Member => {
     const trimmed = saveName(name);
-    return { id: createId(), name: trimmed || "名無し" };
+    const wins = getCpuWins();
+    return {
+      id: createId(),
+      name: trimmed || "名無し",
+      crown: wins > 0 ? wins : undefined,
+    };
   };
 
   async function start(roomCode: string | null) {
@@ -308,6 +327,11 @@ export default function Game() {
     setBrawl(null);
   }
 
+  function startCpu() {
+    const me = player();
+    setMatch(new Match(stickers, createId(), me, [me, CPU_MEMBER], null, cpuMatchEvents));
+  }
+
   function exit() {
     match?.leave();
     setMatch(null);
@@ -346,6 +370,11 @@ export default function Game() {
             )}
           </p>
         )}
+        {wallet !== LOADING && wallet.cpuWins > 0 && (
+          <p className="crown-pill" title="CPU撃破数" aria-label={`CPU撃破 ${wallet.cpuWins} 回`}>
+            👑 {wallet.cpuWins}
+          </p>
+        )}
       </div>
 
       <div className="menu">
@@ -367,7 +396,14 @@ export default function Game() {
             <ul className="brawl-roster">
               {brawl.members.map((m) => (
                 <li key={m.id} className={m.id === brawl.me.id ? "me" : ""}>
-                  <span>{m.name}</span>
+                  <span>
+                    {m.name}
+                    {m.crown && (
+                      <b className="crown-tag" title={`CPU撃破 ${m.crown} 回`}>
+                        👑{m.crown > 1 ? `×${m.crown}` : ""}
+                      </b>
+                    )}
+                  </span>
                   {m.id === brawl.hostId && <b className="badge host">ホスト</b>}
                   {m.id === brawl.me.id && <b className="badge">あなた</b>}
                 </li>
@@ -431,6 +467,10 @@ export default function Game() {
             <button className="choice" onClick={() => setScreen("brawl")}>
               みんなで乱戦（最大 {MAX_BRAWL_PLAYERS} 人）
               <small>同じ合言葉の部屋に集まって対戦</small>
+            </button>
+            <button className="choice" onClick={startCpu}>
+              CPU と対戦
+              <small>撃破で 👑 王冠バッジ獲得！CPU と 1 対 1</small>
             </button>
             <button className="plain" onClick={() => setScreen("home")}>
               もどる
