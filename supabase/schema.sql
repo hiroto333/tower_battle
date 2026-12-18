@@ -6,10 +6,15 @@ create table if not exists public.players (
   transfer_code text not null unique,
   name text not null default '',
   coins integer not null default 100 check (coins >= 0),
+  cpu_wins integer not null default 0 check (cpu_wins >= 0),
   daily_day text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+-- 既存テーブルへの追加用（すでにテーブルがある場合も安全に実行可能）
+alter table public.players
+  add column if not exists cpu_wins integer not null default 0 check (cpu_wins >= 0);
 
 create table if not exists public.player_tokens (
   token_hash text primary key,

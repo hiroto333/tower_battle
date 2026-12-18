@@ -15,21 +15,175 @@ const MAX_SIM = 12;
 export type Pose = [number, number, number];
 export type Piece = { sticker: number; body: Body };
 
+/** 凸ポリゴン（反時計回り）の集合で表す床の形状 */
+export type StageShape = {
+  id: string;
+  label: string;
+  /** 物理フィクスチャと描画の両方に使う凸ポリゴン配列 */
+  polys: [number, number][][];
+  /** CPU 探索の基準となる左右の端 */
+  minX: number;
+  maxX: number;
+};
+
 const round = (n: number) => Math.round(n * 1e4) / 1e4;
+
+function rectPoly(x1: number, y1: number, x2: number, y2: number): [number, number][] {
+  return [
+    [x1, y1],
+    [x2, y1],
+    [x2, y2],
+    [x1, y2],
+  ];
+}
+
+/** CPU 戦用のランダムな床形状をシードから決定論的に生成する */
+export function createRandomStage(seed: number): StageShape {
+  const kind = Math.abs(seed) % 6;
+  const flip = Math.abs(Math.floor(seed / 6)) % 2 === 0 ? 1 : -1;
+
+  if (kind === 0) {
+    // 狭い台
+    const half = 2.15;
+    return {
+      id: "narrow",
+      label: "狭い台",
+      polys: [rectPoly(-half, -STAGE_THICK, half, 0)],
+      minX: -half,
+      maxX: half,
+    };
+  }
+  if (kind === 1) {
+    // ななめ坂（端にほんの小さなストッパー付き）
+    const half = 3.0;
+    const tilt = 0.48 * flip;
+    const lowX = flip > 0 ? -half : half;
+    const stopA = Math.min(lowX, lowX + (flip > 0 ? 0.35 : -0.35));
+    const stopB = Math.max(lowX, lowX + (flip > 0 ? 0.35 : -0.35));
+    const lowY = -Math.abs(tilt);
+    return {
+      id: "slope",
+      label: "ななめ坂",
+      polys: [
+        [
+          [-half, -STAGE_THICK - 0.5],
+          [half, -STAGE_THICK - 0.5],
+          [half, tilt],
+          [-half, -tilt],
+        ],
+        rectPoly(stopA, lowY, stopB, lowY + 0.32),
+      ],
+      minX: -half,
+      maxX: half,
+    };
+  }
+  if (kind === 2) {
+    // V字の谷
+    const half = 3.1;
+    const rim = 0.6;
+    const bot = -STAGE_THICK - 0.35;
+    return {
+      id: "valley",
+      label: "V字の谷",
+      polys: [
+        [
+          [-half, bot],
+          [0, bot],
+          [0, 0],
+          [-half, rim],
+        ],
+        [
+          [0, bot],
+          [half, bot],
+          [half, rim],
+          [0, 0],
+        ],
+      ],
+      minX: -half,
+      maxX: half,
+    };
+  }
+  if (kind === 3) {
+    // 山なり（屋根型）
+    const half = 3.1;
+    const peak = 0.55;
+    const bot = -STAGE_THICK - 0.25;
+    return {
+      id: "peak",
+      label: "山なり",
+      polys: [
+        [
+          [-half, bot],
+          [0, bot],
+          [0, peak],
+          [-half, 0],
+        ],
+        [
+          [0, bot],
+          [half, bot],
+          [half, 0],
+          [0, peak],
+        ],
+      ],
+      minX: -half,
+      maxX: half,
+    };
+  }
+  if (kind === 4) {
+    // だんさ（左右で高さが違う 2 段）
+    const half = 3.0;
+    const leftTop = flip > 0 ? 0.55 : 0;
+    const rightTop = flip > 0 ? 0 : 0.55;
+    return {
+      id: "steps",
+      label: "だんさ",
+      polys: [
+        rectPoly(-half, -STAGE_THICK, 0.05, leftTop),
+        rectPoly(-0.05, -STAGE_THICK, half, rightTop),
+      ],
+      minX: -half,
+      maxX: half,
+    };
+  }
+  // 離れ小島（中央に隙間がある 2 つの台）
+  const outer = 3.15;
+  const gap = 0.65;
+  return {
+    id: "twin",
+    label: "離れ小島",
+    polys: [
+      rectPoly(-outer, -STAGE_THICK, -gap, 0),
+      rectPoly(gap, -STAGE_THICK, outer, 0),
+    ],
+    minX: -outer,
+    maxX: outer,
+  };
+}
 
 export class Tower {
   readonly pieces: Piece[] = [];
+  readonly stage: StageShape | null;
   simTime = 0;
   landed = false;
   private world = new World({ gravity: { x: 0, y: -13 }, allowSleep: true });
   private calm = 0;
 
-  constructor(private stickers: Sticker[]) {
-    const stage = this.world.createBody();
-    stage.createFixture({
-      shape: new Box(STAGE_HALF, STAGE_THICK / 2, new Vec2(0, -STAGE_THICK / 2)),
-      friction: 0.9,
-    });
+  constructor(private stickers: Sticker[], stage: StageShape | null = null) {
+    this.stage = stage;
+    const body = this.world.createBody();
+    if (stage) {
+      for (const poly of stage.polys) {
+        body.createFixture({
+          shape: new Polygon(poly.map(([px, py]) => new Vec2(px, py))),
+          friction: 0.9,
+        });
+      }
+    } else {
+      body.createFixture({
+        shape: new Box(STAGE_HALF, STAGE_THICK / 2, new Vec2(0, -STAGE_THICK / 2)),
+        friction: 0.9,
+      });
+    }
     this.world.on("begin-contact", () => {
       this.landed = true;
     });
@@ -75,6 +229,40 @@ export class Tower {
     return this.calm > 0.45 || this.simTime > MAX_SIM ? "settled" : "moving";
   }
 
+  /**
+   * 急がば回れモード用：落ちたピースだけを取り除いて続行する。
+   * 残りのピースがすべて静止するか、全ピースが落ちたら "settled" を返す。
+   */
+  stepRace(): { state: "moving" | "settled"; dropped: number } {
+    if (!this.landed) {
+      const body = this.pieces.at(-1)?.body;
+      const v = body?.getLinearVelocity();
+      if (body && v && v.y < -MAX_FALL_SPEED) body.setLinearVelocity({ x: v.x, y: -MAX_FALL_SPEED });
+    }
+    this.world.step(STEP, 10, 8);
+    this.simTime += STEP;
+
+    let dropped = 0;
+    for (let i = this.pieces.length - 1; i >= 0; i--) {
+      if (this.pieces[i].body.getPosition().y < FALL_Y) {
+        this.world.destroyBody(this.pieces[i].body);
+        this.pieces.splice(i, 1);
+        dropped++;
+      }
+    }
+    if (!this.pieces.length) return { state: "settled", dropped };
+
+    let still = true;
+    for (const { body } of this.pieces) {
+      if (!body.isAwake()) continue;
+      if (body.getLinearVelocity().length() > 0.06 || Math.abs(body.getAngularVelocity()) > 0.06)
+        still = false;
+    }
+    this.calm = still && (this.landed || dropped > 0) ? this.calm + STEP : 0;
+    const done = this.calm > 0.4 || this.simTime > MAX_SIM;
+    return { state: done ? "settled" : "moving", dropped };
+  }
+
   poses(): Pose[] {
     return this.pieces.map(({ body }) => {
       const p = body.getPosition();
@@ -98,6 +286,11 @@ export class Tower {
 
   top(): number {
     let top = 0;
+    if (this.stage) {
+      for (const poly of this.stage.polys) {
+        for (const [, y] of poly) top = Math.max(top, y);
+      }
+    }
     for (const { sticker, body } of this.pieces)
       for (const poly of this.stickers[sticker].polys)
         for (const [x, y] of poly) top = Math.max(top, body.getWorldPoint({ x, y }).y);

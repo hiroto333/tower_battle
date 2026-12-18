@@ -1362,6 +1362,183 @@ h3 {
   font-size: 13px;
 }
 
+/* 最強 CPU 撃破 王冠バッジ */
+.crown-pill {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 56px;
+  padding: 0 14px;
+  border: 4px solid var(--sun);
+  border-radius: 28px;
+  background: linear-gradient(180deg, #fffdf2, #ffefc2);
+  color: var(--orange);
+  font-family: var(--pop-font);
+  font-size: 18px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.crown-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #ffefc2;
+  color: var(--orange);
+  font-size: 12px;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
+.cpu-victory-badge {
+  display: inline-block;
+  margin: 6px auto 2px;
+  padding: 6px 16px;
+  border: 3px solid var(--sun);
+  border-radius: 999px;
+  background: linear-gradient(180deg, #fffdf2, #ffe89e);
+  color: var(--orange);
+  font-family: var(--pop-font);
+  font-size: 16px;
+  font-weight: 400;
+  -webkit-text-stroke: 0;
+}
+
+/* 2 分割 CPU 戦 */
+.split-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  width: 100%;
+  height: 100%;
+}
+
+.lane {
+  position: relative;
+  overflow: hidden;
+  background: var(--sky);
+}
+
+.lane + .lane {
+  border-left: 4px solid rgb(255 255 255 / 0.75);
+}
+
+.lane-hud {
+  position: absolute;
+  z-index: 2;
+  top: calc(var(--safe-top) + 74px);
+  right: 10px;
+  left: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.lane-name,
+.lane-metric {
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.88);
+  color: var(--ink);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.lane-name {
+  font-family: var(--pop-font);
+  font-weight: 400;
+}
+
+.lane-status {
+  position: absolute;
+  z-index: 2;
+  top: 44%;
+  right: 12px;
+  left: 12px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: rgb(23 65 90 / 0.78);
+  color: #fff;
+  font-size: 14px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.lane-rotate {
+  position: absolute;
+  z-index: 2;
+  right: 12px;
+  bottom: calc(var(--safe-bottom) + 14px);
+  left: 12px;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.lane-rotate .rotate {
+  pointer-events: auto;
+  width: min(220px, 90%);
+  height: 64px;
+  font-size: 22px;
+}
+
+.split-banner {
+  position: absolute;
+  z-index: 3;
+  top: calc(var(--safe-top) + 14px);
+  left: 50%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.stage-chip,
+.mode-chip {
+  padding: 6px 14px;
+  border: 3px solid var(--sun);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--ink);
+  font-family: var(--pop-font);
+  font-size: 14px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.mode-chip {
+  border-color: var(--pink);
+  color: var(--pink-text);
+}
+
+.split-battle.mobile .lane-hud {
+  top: calc(var(--safe-top) + 96px);
+}
+
+.split-battle.mobile .lane-name,
+.split-battle.mobile .lane-metric {
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+.split-battle.mobile .split-banner {
+  left: auto;
+  right: 12px;
+  transform: none;
+}
+
+.split-battle.mobile .stage-chip,
+.split-battle.mobile .mode-chip {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
 .battle.desktop .stats {
   display: flex;
   gap: 20px;

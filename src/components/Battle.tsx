@@ -226,7 +226,14 @@ export default function Battle({ match, onExit, soundButton }: Props) {
                       className={`${p.current && !over ? "active" : ""} ${!p.active ? "left" : ""}`}
                     >
                       <span className="player-order">{i + 1}</span>
-                      <span className="player-name">{p.name}</span>
+                      <span className="player-name">
+                        {p.name}
+                        {p.crown && (
+                          <b className="crown-tag" title={`CPU撃破 ${p.crown} 回`}>
+                            👑{p.crown > 1 ? `×${p.crown}` : ""}
+                          </b>
+                        )}
+                      </span>
                       {p.me && <b className="player-tag">あなた</b>}
                       {!over && p.next && p.active && <b className="player-tag next">つぎ</b>}
                       {!p.active && <b className="player-tag">退出</b>}
@@ -237,10 +244,20 @@ export default function Battle({ match, onExit, soundButton }: Props) {
                     <li className={view.mine && !over ? "active" : ""}>
                       <small>あなた</small>
                       {match.me.name}
+                      {match.me.crown && (
+                        <b className="crown-tag" title={`CPU撃破 ${match.me.crown} 回`}>
+                          👑{match.me.crown > 1 ? `×${match.me.crown}` : ""}
+                        </b>
+                      )}
                     </li>
                     <li className={!view.mine && !over ? "active" : ""}>
                       <small>相手</small>
                       {peerName}
+                      {match.peer?.crown && (
+                        <b className="crown-tag" title={`CPU撃破 ${match.peer.crown} 回`}>
+                          👑{match.peer.crown > 1 ? `×${match.peer.crown}` : ""}
+                        </b>
+                      )}
                     </li>
                   </>
                 )}
@@ -320,7 +337,9 @@ export default function Battle({ match, onExit, soundButton }: Props) {
             <>
               {!solo && (
                 <p className="versus">
-                  {match.me.name} <small>VS</small> {peerName}
+                  {match.me.crown ? "👑 " : ""}
+                  {match.me.name} <small>VS</small> {match.peer?.crown ? "👑 " : ""}
+                  {peerName}
                 </p>
               )}
               <p>{solo ? "スタート" : view.mine ? "あなたが先攻" : "あなたは後攻"}</p>

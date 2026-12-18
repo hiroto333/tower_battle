@@ -13,6 +13,8 @@ export type Scene = {
   reach: number;
   /** 操作ボタンや表示に隠れる上下の幅（px） */
   inset: { top: number; bottom: number };
+  /** 急がば回れモードなどの目標高さライン（m） */
+  goalY?: number;
   /** 紙吹雪の経過秒数 */
   confetti?: number;
 };
@@ -70,7 +72,7 @@ export class Renderer {
     return (px - this.width / 2) / this.scale;
   }
 
-  draw({ tower, aim, reach, inset, confetti }: Scene, width: number, height: number, dt: number) {
+  draw({ tower, aim, reach, inset, goalY, confetti }: Scene, width: number, height: number, dt: number) {
     const resized = width !== this.width || height !== this.height;
     this.width = width;
     this.height = height;
@@ -83,7 +85,8 @@ export class Renderer {
     this.ctx.clearRect(0, 0, width, height);
     this.sun();
     this.clouds(rest);
-    this.ground();
+    if (goalY !== undefined) this.goalLine(goalY);
+    this.ground(tower);
     tower.poses().forEach((pose, i) => this.sticker(tower.pieces[i].sticker, pose));
     if (aim) this.sticker(aim.sticker, aim.pose);
     if (confetti !== undefined) this.confetti(confetti);
@@ -125,8 +128,58 @@ export class Renderer {
     }
   }
 
-  private ground() {
+  private goalLine(goalY: number) {
+    const { ctx } = this;
+    const py = this.y(goalY);
+    if (py < -20 || py > this.height + 20) return;
+    ctx.save();
+    ctx.strokeStyle = "#fff04d";
+    ctx.lineWidth = 3;
+    ctx.setLineDash([10, 8]);
+    ctx.beginPath();
+    ctx.moveTo(0, py);
+    ctx.lineTo(this.width, py);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#fff04d";
+    ctx.strokeStyle = "#0b6f9c";
+    ctx.lineWidth = 4;
+    ctx.font = "bold 14px sans-serif";
+    const text = `GOAL ${goalY.toFixed(0)}m`;
+    ctx.strokeText(text, 10, py - 8);
+    ctx.fillText(text, 10, py - 8);
+    ctx.restore();
+  }
+
+  private ground(tower: Tower) {
     const { ctx, x, y } = this;
+    if (tower.stage) {
+      for (const poly of tower.stage.polys) {
+        ctx.fillStyle = "#1f9d3a";
+        ctx.beginPath();
+        poly.forEach(([px, py], i) => {
+          if (i === 0) ctx.moveTo(x(px), y(py));
+          else ctx.lineTo(x(px), y(py));
+        });
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = "#4cc95c";
+        ctx.lineWidth = Math.max(3, this.scale * 0.12);
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        for (let i = 0; i < poly.length; i++) {
+          const a = poly[i];
+          const b = poly[(i + 1) % poly.length];
+          // 反時計回りポリゴンの上向きエッジ（b.x < a.x）を芝のハイライトにする
+          if (b[0] < a[0]) {
+            ctx.moveTo(x(a[0]), y(a[1]));
+            ctx.lineTo(x(b[0]), y(b[1]));
+          }
+        }
+        ctx.stroke();
+      }
+      return;
+    }
     const teeth = 11;
     const step = (STAGE_HALF * 2) / teeth;
     ctx.fillStyle = "#1f9d3a";

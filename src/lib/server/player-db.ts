@@ -6,6 +6,7 @@ import { FIRST_COINS, GACHA_COST, odds } from "@/lib/wallet-rules";
 export type PlayerSnapshot = {
   name: string;
   coins: number;
+  cpuWins: number;
   stamps: Record<string, number>;
   day?: string;
   transferCode: string;
@@ -16,6 +17,7 @@ type PlayerRow = {
   transfer_code: string;
   name: string;
   coins: number;
+  cpu_wins: number;
   daily_day: string | null;
 };
 
@@ -110,7 +112,7 @@ export async function loadPlayerSnapshot(sb: SupabaseClient, playerId: string): 
   const [{ data: player, error: pErr }, { data: stampRows, error: sErr }] = await Promise.all([
     sb
       .from("players")
-      .select("id, transfer_code, name, coins, daily_day")
+      .select("id, transfer_code, name, coins, cpu_wins, daily_day")
       .eq("id", playerId)
       .maybeSingle(),
     sb.from("player_stamps").select("stamp_name, count").eq("player_id", playerId),
@@ -126,6 +128,7 @@ export async function loadPlayerSnapshot(sb: SupabaseClient, playerId: string): 
   return {
     name: row.name,
     coins: row.coins,
+    cpuWins: row.cpu_wins ?? 0,
     stamps: stampMap,
     day: row.daily_day ?? undefined,
     transferCode: row.transfer_code,
@@ -135,6 +138,7 @@ export async function loadPlayerSnapshot(sb: SupabaseClient, playerId: string): 
 export type InitialMigration = {
   name?: unknown;
   coins?: unknown;
+  cpuWins?: unknown;
   stamps?: unknown;
   day?: unknown;
 };
@@ -149,6 +153,11 @@ export async function createPlayer(
     Number.isSafeInteger(rawCoins) && rawCoins >= 0 && rawCoins <= MAX_MIGRATED_COINS
       ? rawCoins
       : FIRST_COINS;
+  const rawCpuWins = Number(initial?.cpuWins);
+  const cpuWins =
+    Number.isSafeInteger(rawCpuWins) && rawCpuWins >= 0 && rawCpuWins <= MAX_MIGRATED_STAMP_COUNT
+      ? rawCpuWins
+      : 0;
   const day = sanitizeDay(initial?.day) ?? null;
 
   let playerRow: PlayerRow | null = null;
@@ -160,9 +169,10 @@ export async function createPlayer(
         transfer_code: transferCode,
         name,
         coins,
+        cpu_wins: cpuWins,
         daily_day: day,
       })
-      .select("id, transfer_code, name, coins, daily_day")
+      .select("id, transfer_code, name, coins, cpu_wins, daily_day")
       .single();
     if (!error && data) {
       playerRow = data as PlayerRow;
@@ -201,6 +211,7 @@ export async function createPlayer(
     snapshot: {
       name: playerRow.name,
       coins: playerRow.coins,
+      cpuWins: playerRow.cpu_wins ?? 0,
       stamps: migratedStamps,
       day: playerRow.daily_day ?? undefined,
       transferCode: playerRow.transfer_code,

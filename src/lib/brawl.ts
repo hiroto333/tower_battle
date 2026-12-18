@@ -19,7 +19,13 @@ function dedupeAndSort(list: Member[], me: Member): Member[] {
   const map = new Map<string, Member>();
   map.set(me.id, me);
   for (const m of list) {
-    if (m.id) map.set(m.id, { id: m.id, name: m.name || "名無し" });
+    if (m.id) {
+      map.set(m.id, {
+        id: m.id,
+        name: m.name || "名無し",
+        crown: typeof m.crown === "number" && m.crown > 0 ? m.crown : undefined,
+      });
+    }
   }
   return [...map.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }

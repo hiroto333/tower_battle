@@ -28,6 +28,7 @@ export type MatchEvents = {
 export type PlayerView = {
   id: string;
   name: string;
+  crown?: number;
   active: boolean;
   current: boolean;
   next: boolean;
@@ -556,6 +557,7 @@ export class Match {
       players: this.order.map((p) => ({
         id: p.id,
         name: p.name,
+        crown: p.crown,
         active: !this.leftIds.has(p.id),
         current: p.id === current.id,
         next: next !== null && p.id === next.id,
