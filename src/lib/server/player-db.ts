@@ -272,3 +272,12 @@ export function notConfiguredResponse() {
 export function unauthorizedResponse() {
   return Response.json({ error: "UNAUTHORIZED" }, { status: 401 });
 }
+
+/** ランキング用の列をまだ足していない（supabase/schema.sql を流し直していない）とき */
+export function isMissingColumn(error: { code?: string } | null | undefined): boolean {
+  return error?.code === "42703" || error?.code === "PGRST204";
+}
+
+export function rankingNotReadyResponse() {
+  return Response.json({ error: "RANKING_NOT_READY" }, { status: 503 });
+}

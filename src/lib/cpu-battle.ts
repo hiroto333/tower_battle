@@ -347,7 +347,8 @@ export class CpuBattleEngine {
     this.result = result;
     const count = Math.max(this.player.tower.pieces.length, this.player.turn);
     if (result.outcome === "win" || result.outcome === "lose") {
-      this.reward = this.events.onFinish({ outcome: result.outcome, reason: "fell" }, count);
+      const height = Math.round(this.player.topY * 10) / 10;
+      this.reward = this.events.onFinish({ outcome: result.outcome, reason: "fell" }, count, height);
     } else {
       this.reward = 0;
     }

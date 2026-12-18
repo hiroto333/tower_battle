@@ -12,15 +12,20 @@ import {
 import { type CpuMode } from "@/lib/cpu";
 import { CpuBattleEngine, RACE_GOAL_HEIGHT } from "@/lib/cpu-battle";
 import { Match, type MatchEvents } from "@/lib/match";
+import { isStandalone, promptInstall, useInstall } from "@/lib/install";
 import { findOpponent } from "@/lib/matchmaking";
+import { fetchRanking, recordSolo } from "@/lib/records";
 import { createId, isOnline, joinRoom, type Member, type Room } from "@/lib/room";
 import { initSound, playSound, playTrack } from "@/lib/sound";
+import { useAutoUpdate } from "@/lib/update";
 import { useDesktop } from "@/lib/useDesktop";
 import {
   claimDailyAsync,
   earnMatchReward,
+  earnSoloReward,
   getCpuWins,
   initAccount,
+  isFreshBrowser,
   LOADING,
   saveName,
   useWallet,
@@ -29,12 +34,25 @@ import AccountPanel from "./AccountPanel";
 import Battle from "./Battle";
 import CpuBattle from "./CpuBattle";
 import Gacha from "./Gacha";
+import InstallGuide from "./InstallGuide";
+import Ranking from "./Ranking";
 import { PlayIcon } from "./icons";
 import SoundControl from "./SoundControl";
 import TitleStage from "./TitleStage";
+import Welcome from "./Welcome";
 
-/** home → versus（だれと対戦するか）→ friend / brawl / cpu、home → gacha / account */
-type Screen = "home" | "versus" | "friend" | "brawl" | "cpu" | "gacha" | "account";
+/** home → versus（だれと対戦するか）→ friend / brawl / cpu、home → gacha / ranking / account / install、ホーム画面から初めて開いたら welcome */
+type Screen =
+  | "home"
+  | "versus"
+  | "friend"
+  | "brawl"
+  | "cpu"
+  | "gacha"
+  | "ranking"
+  | "account"
+  | "install"
+  | "welcome";
 
 type BrawlWaiting = {
   code: string;
@@ -46,6 +64,8 @@ type BrawlWaiting = {
 };
 
 const NAME_KEY = "itoken-name";
+/** ホーム画面から初めて開いたときの引き継ぎの案内を、もう見たか */
+const WELCOME_KEY = "itoken-welcome-done";
 const JOIN_TIMEOUT = 12_000;
 const BRAWL_SETTLE_MS = 2_000;
 
@@ -61,7 +81,13 @@ const cpuMatchEvents: MatchEvents = {
     return earnMatchReward(result, count, "cpu");
   },
 };
-const practice: MatchEvents = { onSound: playSound, onFinish: () => 0 };
+const practice: MatchEvents = {
+  onSound: playSound,
+  onFinish(_result, count, height) {
+    recordSolo(count, height);
+    return earnSoloReward(count);
+  },
+};
 
 /** 参加者が専用の部屋に集まったら対戦を始める。誰も来なければ null */
 async function openMatch(
@@ -137,6 +163,9 @@ export default function Game() {
   const wallet = useWallet();
   const [bonus, setBonus] = useState(0);
   const desktop = useDesktop();
+  const install = useInstall();
+  // 新しい版が出ていたら、タイトル画面で何もしていないときに読み込み直す
+  useAutoUpdate(!match && !cpuBattle && !waiting && !brawl && screen === "home");
   const [copied, setCopied] = useState(false);
   const search = useRef<AbortController | null>(null);
   const lobby = useRef<BrawlLobby | null>(null);
@@ -159,7 +188,13 @@ export default function Game() {
     /* eslint-enable react-hooks/set-state-in-effect */
     playTrack("title");
     isOnline().then(setOnline, () => {});
-    void initAccount((syncedName) => setName(syncedName));
+    const fresh = isFreshBrowser();
+    void initAccount((syncedName) => setName(syncedName)).then((info) => {
+      // ホーム画面のアイコンから初めて開いたら、ブラウザのデータを引き継げることを伝える
+      if (!fresh || !isStandalone() || info.status !== "synced") return;
+      if (localStorage.getItem(WELCOME_KEY) || invitedBrawl || invitedRoom) return;
+      setScreen((s) => (s === "home" ? "welcome" : s));
+    });
     return () => {
       stop();
       search.current?.abort();
@@ -323,6 +358,22 @@ export default function Game() {
     }
   }
 
+  /** Android でインストール画面を出せるならそれを出し、出せなければ手順を見せる */
+  async function addToHome() {
+    if (install.canPrompt && (await promptInstall())) return;
+    setScreen("install");
+  }
+
+  /** 引き継いだら名前を入れ替え、自分の最高記録もサーバーから写しておく */
+  function afterTransfer(nextName: string) {
+    setName(nextName);
+    void fetchRanking();
+  }
+
+  function playSolo() {
+    setMatch(new Match(stickers, createId(), player(), [], null, practice));
+  }
+
   function cancel() {
     search.current?.abort();
     lobby.current?.close();
@@ -384,7 +435,7 @@ export default function Game() {
       </div>
 
       <div className="menu">
-        {screen !== "gacha" && (
+        {screen !== "gacha" && screen !== "ranking" && (
           <h1>
             <span>いとけん</span>
             <span>タワーバトル</span>
@@ -454,10 +505,19 @@ export default function Game() {
           </section>
         ) : screen === "gacha" ? (
           <Gacha onClose={() => setScreen("home")} />
+        ) : screen === "ranking" ? (
+          <Ranking onClose={() => setScreen("home")} onPlay={playSolo} />
+        ) : screen === "install" && install.platform ? (
+          <InstallGuide platform={install.platform} onClose={() => setScreen("home")} />
         ) : screen === "account" ? (
-          <AccountPanel
-            onClose={() => setScreen("home")}
-            onTransferred={(nextName) => setName(nextName)}
+          <AccountPanel onClose={() => setScreen("home")} onTransferred={afterTransfer} />
+        ) : screen === "welcome" ? (
+          <Welcome
+            onTransferred={afterTransfer}
+            onDone={() => {
+              localStorage.setItem(WELCOME_KEY, "1");
+              setScreen("home");
+            }}
           />
         ) : screen === "versus" ? (
           <section className="card">
@@ -542,19 +602,26 @@ export default function Game() {
               対戦
             </button>
             <div className="more">
-              <button
-                className="small"
-                onClick={() => setMatch(new Match(stickers, createId(), player(), [], null, practice))}
-              >
+              <button className="small" onClick={playSolo}>
                 1人で遊ぶ
               </button>
               <button className="small" onClick={() => setScreen("gacha")}>
                 スタンプガチャ
               </button>
+              <button className="small wide" onClick={() => setScreen("ranking")}>
+                ランキング
+              </button>
             </div>
-            <button className="plain account-link" onClick={() => setScreen("account")}>
-              データ引き継ぎ
-            </button>
+            <div className="links">
+              <button className="plain account-link" onClick={() => setScreen("account")}>
+                データ引き継ぎ
+              </button>
+              {install.platform && (
+                <button className="plain account-link" onClick={addToHome}>
+                  ホーム画面に追加
+                </button>
+              )}
+            </div>
           </section>
         )}
         {error && (

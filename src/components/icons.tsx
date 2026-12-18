@@ -27,3 +27,22 @@ export const PlayIcon = () => (
     <path d="M17 11l20 13-20 13z" fill="currentColor" />
   </svg>
 );
+/** iPhone の共有ボタン（四角から上向きの矢印） */
+export const ShareIcon = () => (
+  <svg {...svg}>
+    <path d="M17 17h-6v25h26V17h-6M24 30V5M16 12l8-8 8 8" />
+  </svg>
+);
+/** 「ホーム画面に追加」（四角の中に＋） */
+export const AddSquareIcon = () => (
+  <svg {...svg}>
+    <rect x="8" y="8" width="32" height="32" rx="7" />
+    <path d="M24 16v16M16 24h16" />
+  </svg>
+);
+/** Android のブラウザのメニュー（縦の三つの点） */
+export const MenuDotsIcon = () => (
+  <svg {...svg}>
+    <path d="M24 10v1M24 24v1M24 38v1" strokeWidth="7" />
+  </svg>
+);

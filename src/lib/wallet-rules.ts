@@ -7,6 +7,11 @@ export const GACHA_COST = 10;
 const WIN_COINS = 10;
 const LOSE_COINS = 3;
 
+/** 「1人で遊ぶ」1 回でもらえるコイン。積めた数と同じだけ渡す */
+export function soloRewardFor(count: number): number {
+  return Math.max(0, Math.floor(count));
+}
+
 /** レア度ごとの出やすさ。画像がないレア度は抽選から外れる */
 const WEIGHTS: Record<Rarity, number> = { N: 70, R: 25, SR: 5 };
 

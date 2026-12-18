@@ -1,9 +1,16 @@
 import { useSyncExternalStore } from "react";
 import { stamps, type Stamp } from "./assets";
 import type { Result } from "./match";
-import { DAILY_COINS, FIRST_COINS, GACHA_COST, odds, rewardFor } from "./wallet-rules";
+import {
+  DAILY_COINS,
+  FIRST_COINS,
+  GACHA_COST,
+  odds,
+  rewardFor,
+  soloRewardFor,
+} from "./wallet-rules";
 
-export { DAILY_COINS, FIRST_COINS, GACHA_COST, odds, rewardFor };
+export { DAILY_COINS, FIRST_COINS, GACHA_COST, odds, rewardFor, soloRewardFor };
 
 /** 持っているコイン、最強CPU撃破数、スタンプ名ごとの枚数、最後に毎日のコインをもらった日 */
 export type Wallet = { coins: number; cpuWins: number; stamps: Record<string, number>; day?: string };
@@ -26,6 +33,20 @@ const accountListeners = new Set<() => void>();
 let cache: { raw: string | null; wallet: Wallet } = { raw: null, wallet: INITIAL };
 let accountState: AccountInfo = INITIAL_ACCOUNT;
 let initPromise: Promise<AccountInfo> | null = null;
+
+let fresh: boolean | null = null;
+
+/**
+ * このブラウザで初めて開いたか（アカウントもコインもまだない）。最初に調べたときの答えを覚えておく。
+ * iPhone ではホーム画面に追加したアプリと Safari でデータが別なので、追加したアプリは最初これが true になる。
+ */
+export function isFreshBrowser(): boolean {
+  fresh ??= localStorage.getItem(TOKEN_KEY) === null && localStorage.getItem(KEY) === null;
+  return fresh;
+}
+
+// 何かを保存する前に調べておく
+if (typeof window !== "undefined") isFreshBrowser();
 
 const isCount = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
 
@@ -85,7 +106,7 @@ function applySnapshot(data: PlayerSnapshot) {
   }
 }
 
-function authHeaders(): HeadersInit {
+export function authHeaders(): HeadersInit {
   const token = localStorage.getItem(TOKEN_KEY);
   return token
     ? { "Content-Type": "application/json", Authorization: `Bearer ${token}` }
@@ -165,6 +186,11 @@ export async function initAccount(onNameSync?: (name: string) => void): Promise<
   return initPromise;
 }
 
+/** データベースのアカウントとつながっているか */
+export function isSynced(): boolean {
+  return accountState.status === "synced" && !!localStorage.getItem(TOKEN_KEY);
+}
+
 export function earn(coins: number) {
   if (coins <= 0) return;
   const wallet = read();
@@ -195,6 +221,27 @@ export function earnMatchReward(
       method: "POST",
       headers: authHeaders(),
       body: JSON.stringify({ result, count, mode }),
+      cache: "no-store",
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { snapshot?: PlayerSnapshot } | null) => {
+        if (data?.snapshot) applySnapshot(data.snapshot);
+      })
+      .catch(() => {});
+  }
+  return coins;
+}
+
+/** 「1人で遊ぶ」が終わったときのコインをすぐ反映し、DB 接続時はサーバーにも保存する */
+export function earnSoloReward(count: number): number {
+  const coins = soloRewardFor(count);
+  if (coins <= 0) return 0;
+  earn(coins);
+  if (accountState.status === "synced" && localStorage.getItem(TOKEN_KEY)) {
+    void fetch("/api/player/solo", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ count }),
       cache: "no-store",
     })
       .then((res) => (res.ok ? res.json() : null))

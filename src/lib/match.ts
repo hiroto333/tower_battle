@@ -22,8 +22,8 @@ export type Result = {
 export type Reaction = { name: string; at: number; sender?: string };
 export type MatchEvents = {
   onSound(sound: Sound): void;
-  /** 1 戦の決着ごとに 1 回だけ呼ばれ、もらえるコインを返す */
-  onFinish(result: Result, count: number): number;
+  /** 1 戦の決着ごとに 1 回だけ呼ばれ、もらえるコインを返す。height は崩れる前の塔の高さ（m） */
+  onFinish(result: Result, count: number, height: number): number;
 };
 export type PlayerView = {
   id: string;
@@ -395,7 +395,7 @@ export class Match {
     if (this.result) return;
     this.result = result;
     this.phase = "over";
-    this.reward = this.events.onFinish(result, this.placedCount);
+    this.reward = this.events.onFinish(result, this.placedCount, Math.round(this.topY * 10) / 10);
     this.events.onSound(result.outcome === "win" ? "win" : "lose");
   }
 
