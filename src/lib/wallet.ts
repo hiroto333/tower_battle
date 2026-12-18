@@ -5,8 +5,8 @@ import { DAILY_COINS, FIRST_COINS, GACHA_COST, odds, rewardFor } from "./wallet-
 
 export { DAILY_COINS, FIRST_COINS, GACHA_COST, odds, rewardFor };
 
-/** 持っているコインと、スタンプ名ごとの枚数、最後に毎日のコインをもらった日。各自のブラウザに保存する */
-export type Wallet = { coins: number; stamps: Record<string, number>; day?: string };
+/** 持っているコイン、最強CPU撃破数、スタンプ名ごとの枚数、最後に毎日のコインをもらった日 */
+export type Wallet = { coins: number; cpuWins: number; stamps: Record<string, number>; day?: string };
 export type AccountStatus = "loading" | "synced" | "local";
 export type AccountInfo = { status: AccountStatus; transferCode: string | null };
 
@@ -16,9 +16,9 @@ const KEY = "itoken-wallet";
 const NAME_KEY = "itoken-name";
 const TOKEN_KEY = "itoken-account-token";
 const CODE_KEY = "itoken-transfer-code";
-const INITIAL: Wallet = { coins: FIRST_COINS, stamps: {} };
+const INITIAL: Wallet = { coins: FIRST_COINS, cpuWins: 0, stamps: {} };
 /** 保存先を読み終わるまでの仮の値。枚数として表示しない */
-export const LOADING: Wallet = { coins: 0, stamps: {} };
+export const LOADING: Wallet = { coins: 0, cpuWins: 0, stamps: {} };
 const INITIAL_ACCOUNT: AccountInfo = { status: "loading", transferCode: null };
 
 const listeners = new Set<() => void>();
@@ -41,6 +41,7 @@ function parse(raw: string | null): Wallet {
     const owned = Object.entries(data.stamps ?? {}).filter((e): e is [string, number] => isCount(e[1]));
     return {
       coins: data.coins,
+      cpuWins: isCount(data.cpuWins) ? data.cpuWins : 0,
       stamps: Object.fromEntries(owned),
       day: typeof data.day === "string" ? data.day : undefined,
     };
@@ -71,6 +72,7 @@ function setAccount(next: AccountInfo) {
 function applySnapshot(data: PlayerSnapshot) {
   write({
     coins: isCount(data.coins) ? data.coins : FIRST_COINS,
+    cpuWins: isCount(data.cpuWins) ? data.cpuWins : 0,
     stamps: data.stamps ?? {},
     day: typeof data.day === "string" ? data.day : undefined,
   });
@@ -125,6 +127,7 @@ export async function initAccount(onNameSync?: (name: string) => void): Promise<
             initial: {
               name: localName,
               coins: hasLocalWallet ? localWallet.coins : FIRST_COINS,
+              cpuWins: hasLocalWallet ? localWallet.cpuWins : 0,
               stamps: hasLocalWallet ? localWallet.stamps : {},
               day: hasLocalWallet ? localWallet.day : undefined,
             },
@@ -168,16 +171,30 @@ export function earn(coins: number) {
   write({ ...wallet, coins: wallet.coins + coins });
 }
 
-/** 対戦終了時のコインを即時反映し、DB 接続時はサーバー側にも保存する */
-export function earnMatchReward(result: Result, count: number): number {
+export function getCpuWins(): number {
+  return read().cpuWins;
+}
+
+/** 対戦終了時のコインと最強 CPU 撃破数を即時反映し、DB 接続時はサーバー側にも保存する */
+export function earnMatchReward(
+  result: Result,
+  count: number,
+  mode: "online" | "cpu" = "online",
+): number {
   const coins = rewardFor(result, count);
-  if (coins <= 0) return 0;
-  earn(coins);
+  const isCpuWin = mode === "cpu" && result.outcome === "win";
+  if (coins <= 0 && !isCpuWin) return 0;
+  const wallet = read();
+  write({
+    ...wallet,
+    coins: wallet.coins + coins,
+    cpuWins: wallet.cpuWins + (isCpuWin ? 1 : 0),
+  });
   if (accountState.status === "synced" && localStorage.getItem(TOKEN_KEY)) {
     void fetch("/api/player/reward", {
       method: "POST",
       headers: authHeaders(),
-      body: JSON.stringify({ result, count }),
+      body: JSON.stringify({ result, count, mode }),
       cache: "no-store",
     })
       .then((res) => (res.ok ? res.json() : null))
