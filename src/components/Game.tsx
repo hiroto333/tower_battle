@@ -7,6 +7,7 @@ import {
   MAX_BRAWL_PLAYERS,
   MIN_BRAWL_PLAYERS,
   type BrawlLobby,
+  type BrawlMode,
   type BrawlStart,
 } from "@/lib/brawl";
 import { type CpuMode } from "@/lib/cpu";
@@ -14,6 +15,7 @@ import { CpuBattleEngine, RACE_GOAL_HEIGHT } from "@/lib/cpu-battle";
 import { Match, type MatchEvents } from "@/lib/match";
 import { isStandalone, promptInstall, useInstall } from "@/lib/install";
 import { findOpponent } from "@/lib/matchmaking";
+import { MultiSplitBattleEngine } from "@/lib/multi-split-battle";
 import { fetchRanking, recordSolo } from "@/lib/records";
 import { createId, isOnline, joinRoom, type Member, type Room } from "@/lib/room";
 import { initSound, playSound, playTrack } from "@/lib/sound";
@@ -35,30 +37,42 @@ import Battle from "./Battle";
 import CpuBattle from "./CpuBattle";
 import Gacha from "./Gacha";
 import InstallGuide from "./InstallGuide";
+import MultiSplitBattle from "./MultiSplitBattle";
 import Ranking from "./Ranking";
 import { PlayIcon } from "./icons";
 import SoundControl from "./SoundControl";
 import TitleStage from "./TitleStage";
 import Welcome from "./Welcome";
 
-/** home → versus（だれと対戦するか）→ friend / brawl / cpu、home → gacha / ranking / account / install、ホーム画面から初めて開いたら welcome */
+/**
+ * home → solo（1人で遊ぶ：ソロ / CPU急がば回れ / CPU耐久）
+ * home → versus（誰かと遊ぶ：通常1v1 / 乱戦 / マルチ急がば回れ / マルチ耐久）
+ * home → gacha / ranking / account / install、ホーム画面から初めて開いたら welcome
+ */
 type Screen =
   | "home"
+  | "solo"
   | "versus"
   | "friend"
   | "brawl"
-  | "cpu"
+  | "race-multi"
+  | "endurance-multi"
+  | "race-friend"
+  | "endurance-friend"
   | "gacha"
   | "ranking"
   | "account"
   | "install"
   | "welcome";
 
+type MatchKind = "room" | "race" | "endurance";
+
 type BrawlWaiting = {
   code: string;
   me: Member;
   members: Member[];
   hostId: string;
+  mode: BrawlMode;
   online: boolean;
   starting: boolean;
 };
@@ -150,14 +164,123 @@ async function openMatch(
   return match;
 }
 
+/** 2 分割オンライン戦（急がば回れ / 耐久）の部屋を開く */
+async function openSplitMatch(
+  online: boolean,
+  matchId: string,
+  me: Member,
+  peer: Member,
+  mode: CpuMode,
+  signal: AbortSignal,
+) {
+  let battle: CpuBattleEngine | null = null;
+  let room: Room | null = null;
+  let members: Member[] = [];
+  const early: [string, string, unknown][] = [];
+  let resolveReady: (ok: boolean) => void = () => {};
+  let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const ready = new Promise<boolean>((resolve) => {
+    resolveReady = resolve;
+    timeoutTimer = setTimeout(() => resolve(false), JOIN_TIMEOUT);
+    signal.addEventListener("abort", () => resolve(false), { once: true });
+  });
+
+  room = await joinRoom(online, `split-${mode}-${matchId}`, me, {
+    onMembers(list) {
+      members = list;
+      battle?.onMembers(list);
+      if (list.some((m) => m.id === peer.id)) resolveReady(true);
+    },
+    onMessage(from, type, data) {
+      if (battle) return battle.receive(from, type, data);
+      early.push([from, type, data]);
+      if (from === peer.id) resolveReady(true);
+    },
+  });
+
+  const ok = await ready;
+  clearTimeout(timeoutTimer);
+  if (!ok || signal.aborted) {
+    room.close();
+    return null;
+  }
+  battle = new CpuBattleEngine(stickers, matchId, me, mode, onlineMatchEvents, peer, room);
+  battle.onMembers(members);
+  for (const m of early) battle.receive(...m);
+  return battle;
+}
+
+/** みんなで乱戦（3〜15 人）の 2 分割＋観戦グリッド部屋を開く */
+async function openMultiSplitMatch(
+  online: boolean,
+  matchId: string,
+  me: Member,
+  players: Member[],
+  mode: CpuMode,
+  signal: AbortSignal,
+) {
+  let battle: MultiSplitBattleEngine | null = null;
+  let room: Room | null = null;
+  let members: Member[] = [];
+  const early: [string, string, unknown][] = [];
+  const otherIds = new Set(players.filter((p) => p.id !== me.id).map((p) => p.id));
+  const seen = new Set<string>();
+  let resolveReady: (ok: boolean) => void = () => {};
+  let settleTimer: ReturnType<typeof setTimeout> | undefined;
+  let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const ready = new Promise<boolean>((resolve) => {
+    resolveReady = resolve;
+    timeoutTimer = setTimeout(() => resolve(seen.size > 0), JOIN_TIMEOUT);
+    signal.addEventListener("abort", () => resolve(false), { once: true });
+  });
+
+  const markSeen = (id: string) => {
+    if (!otherIds.has(id)) return;
+    seen.add(id);
+    if (seen.size >= otherIds.size) {
+      resolveReady(true);
+    } else if (!settleTimer && otherIds.size > 1) {
+      settleTimer = setTimeout(() => resolveReady(true), BRAWL_SETTLE_MS);
+    }
+  };
+
+  room = await joinRoom(online, `brawl-${mode}-${matchId}`, me, {
+    onMembers(list) {
+      members = list;
+      battle?.onMembers(list);
+      for (const m of list) markSeen(m.id);
+    },
+    onMessage(from, type, data) {
+      if (battle) return battle.receive(from, type, data);
+      early.push([from, type, data]);
+      markSeen(from);
+    },
+  });
+
+  const ok = await ready;
+  clearTimeout(settleTimer);
+  clearTimeout(timeoutTimer);
+  if (!ok || signal.aborted) {
+    room.close();
+    return null;
+  }
+  battle = new MultiSplitBattleEngine(stickers, matchId, me, players, mode, room, onlineMatchEvents);
+  battle.onMembers(members);
+  for (const m of early) battle.receive(...m);
+  return battle;
+}
+
 export default function Game() {
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
   const [online, setOnline] = useState<boolean | null>(null);
-  const [waiting, setWaiting] = useState<{ code: string | null } | null>(null);
+  const [waiting, setWaiting] = useState<{ code: string | null; kind: MatchKind } | null>(null);
   const [brawl, setBrawl] = useState<BrawlWaiting | null>(null);
   const [match, setMatch] = useState<Match | null>(null);
   const [cpuBattle, setCpuBattle] = useState<CpuBattleEngine | null>(null);
+  const [multiSplitBattle, setMultiSplitBattle] = useState<MultiSplitBattleEngine | null>(null);
   const [error, setError] = useState("");
   const [screen, setScreen] = useState<Screen>("home");
   const wallet = useWallet();
@@ -165,7 +288,7 @@ export default function Game() {
   const desktop = useDesktop();
   const install = useInstall();
   // 新しい版が出ていたら、タイトル画面で何もしていないときに読み込み直す
-  useAutoUpdate(!match && !cpuBattle && !waiting && !brawl && screen === "home");
+  useAutoUpdate(!match && !cpuBattle && !multiSplitBattle && !waiting && !brawl && screen === "home");
   const [copied, setCopied] = useState(false);
   const search = useRef<AbortController | null>(null);
   const lobby = useRef<BrawlLobby | null>(null);
@@ -177,10 +300,18 @@ export default function Game() {
     setName(localStorage.getItem(NAME_KEY) ?? "");
     const params = new URLSearchParams(location.search);
     const invitedBrawl = params.get("brawl") ?? "";
+    const invitedRace = params.get("race") ?? "";
+    const invitedEndurance = params.get("endurance") ?? "";
     const invitedRoom = params.get("room") ?? "";
     if (invitedBrawl) {
       setCode(invitedBrawl);
       setScreen("brawl");
+    } else if (invitedRace) {
+      setCode(invitedRace);
+      setScreen("race-friend");
+    } else if (invitedEndurance) {
+      setCode(invitedEndurance);
+      setScreen("endurance-friend");
     } else if (invitedRoom) {
       setCode(invitedRoom);
       setScreen("friend");
@@ -192,7 +323,8 @@ export default function Game() {
     void initAccount((syncedName) => setName(syncedName)).then((info) => {
       // ホーム画面のアイコンから初めて開いたら、ブラウザのデータを引き継げることを伝える
       if (!fresh || !isStandalone() || info.status !== "synced") return;
-      if (localStorage.getItem(WELCOME_KEY) || invitedBrawl || invitedRoom) return;
+      if (localStorage.getItem(WELCOME_KEY) || invitedBrawl || invitedRace || invitedEndurance || invitedRoom)
+        return;
       setScreen((s) => (s === "home" ? "welcome" : s));
     });
     return () => {
@@ -234,7 +366,7 @@ export default function Game() {
     };
   };
 
-  async function start(roomCode: string | null) {
+  async function start(roomCode: string | null, kind: MatchKind = "room") {
     search.current?.abort();
     lobby.current?.close();
     lobby.current = null;
@@ -244,17 +376,25 @@ export default function Game() {
     const { signal } = controller;
     setError("");
     setCopied(false);
-    setWaiting({ code: roomCode });
+    setWaiting({ code: roomCode, kind });
     try {
       const me = player();
       const useAbly = await isOnline();
       setOnline(useAbly);
-      const pool = roomCode ? `code-${encodeURIComponent(roomCode)}` : "lobby";
+      const prefix = kind === "room" ? "" : `${kind}-`;
+      const pool = roomCode ? `${prefix}code-${encodeURIComponent(roomCode)}` : `${prefix}lobby`;
       while (!signal.aborted) {
         const { matchId, peer } = await findOpponent(useAbly, pool, me, signal);
-        const found = await openMatch(useAbly, matchId, me, [me, peer], signal);
+        if (kind === "room") {
+          const found = await openMatch(useAbly, matchId, me, [me, peer], signal);
+          if (!found) continue;
+          setMatch(found);
+          setWaiting(null);
+          return;
+        }
+        const found = await openSplitMatch(useAbly, matchId, me, peer, kind, signal);
         if (!found) continue;
-        setMatch(found);
+        setCpuBattle(found);
         setWaiting(null);
         return;
       }
@@ -272,14 +412,34 @@ export default function Game() {
     lobby.current = null;
     setBrawl((prev) => (prev ? { ...prev, starting: true } : prev));
     try {
-      const found = await openMatch(useAbly, payload.matchId, me, payload.players, signal);
+      if (payload.mode === "classic") {
+        const found = await openMatch(useAbly, payload.matchId, me, payload.players, signal);
+        if (signal.aborted) return;
+        if (!found) {
+          setBrawl(null);
+          setError("対戦部屋に入れませんでした。もう一度試してください");
+          return;
+        }
+        setMatch(found);
+        setBrawl(null);
+        return;
+      }
+
+      const found = await openMultiSplitMatch(
+        useAbly,
+        payload.matchId,
+        me,
+        payload.players,
+        payload.mode,
+        signal,
+      );
       if (signal.aborted) return;
       if (!found) {
         setBrawl(null);
         setError("対戦部屋に入れませんでした。もう一度試してください");
         return;
       }
-      setMatch(found);
+      setMultiSplitBattle(found);
       setBrawl(null);
     } catch (e) {
       if (signal.aborted) return;
@@ -299,7 +459,15 @@ export default function Game() {
     setError("");
     setCopied(false);
     const me = player();
-    setBrawl({ code: roomCode, me, members: [me], hostId: me.id, online: false, starting: false });
+    setBrawl({
+      code: roomCode,
+      me,
+      members: [me],
+      hostId: me.id,
+      mode: "classic",
+      online: false,
+      starting: false,
+    });
     try {
       const useAbly = await isOnline();
       if (signal.aborted) return;
@@ -318,6 +486,10 @@ export default function Game() {
             return;
           }
           setBrawl((prev) => (prev ? { ...prev, members, hostId } : prev));
+        },
+        onMode(mode) {
+          if (signal.aborted) return;
+          setBrawl((prev) => (prev ? { ...prev, mode } : prev));
         },
         onStart(payload) {
           if (signal.aborted) return;
@@ -389,12 +561,15 @@ export default function Game() {
 
   function exit() {
     match?.leave();
+    cpuBattle?.leave();
+    multiSplitBattle?.leave();
     setMatch(null);
     setCpuBattle(null);
+    setMultiSplitBattle(null);
     playTrack("title");
   }
 
-  async function copyInvite(param: "room" | "brawl", roomCode: string) {
+  async function copyInvite(param: "room" | "brawl" | "race" | "endurance", roomCode: string) {
     const url = `${location.origin}/?${param}=${encodeURIComponent(roomCode)}`;
     try {
       await navigator.clipboard.writeText(url);
@@ -406,6 +581,8 @@ export default function Game() {
 
   const soundButton = <SoundControl />;
 
+  if (multiSplitBattle)
+    return <MultiSplitBattle battle={multiSplitBattle} onExit={exit} soundButton={soundButton} />;
   if (cpuBattle) return <CpuBattle battle={cpuBattle} onExit={exit} soundButton={soundButton} />;
   if (match) return <Battle match={match} onExit={exit} soundButton={soundButton} />;
 
@@ -466,6 +643,37 @@ export default function Game() {
                 </li>
               ))}
             </ul>
+            <div className="brawl-modes">
+              <p className="hint">{isBrawlHost ? "ルールを選ぶ" : "選択中のルール"}</p>
+              <div className="brawl-mode-list">
+                {(
+                  [
+                    { id: "classic", label: "通常", desc: "1 つのタワーを交互に積む", pc: false },
+                    {
+                      id: "race",
+                      label: "急がば回れ",
+                      desc: `全員同時・先に ${RACE_GOAL_HEIGHT}m 到達`,
+                      pc: true,
+                    },
+                    { id: "endurance", label: "耐久モード", desc: "全員同時・1 手ずつ脱落戦", pc: true },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`brawl-mode-btn ${brawl.mode === item.id ? "selected" : ""}`}
+                    disabled={!isBrawlHost || brawl.starting}
+                    onClick={() => lobby.current?.setMode(item.id)}
+                  >
+                    <span>
+                      {item.label}
+                      {item.pc && <b className="pc-badge">PC版推奨</b>}
+                    </span>
+                    <small>{item.desc}</small>
+                  </button>
+                ))}
+              </div>
+            </div>
             <button className="small" onClick={() => copyInvite("brawl", brawl.code)}>
               {copied ? "コピーしました" : "招待リンクをコピー"}
             </button>
@@ -492,10 +700,17 @@ export default function Game() {
           </section>
         ) : waiting ? (
           <section className="card" aria-live="polite">
-            <h2>{waiting.code ? `合言葉「${waiting.code}」で待っています` : "対戦相手を探しています"}</h2>
+            <h2>
+              {waiting.kind === "race"
+                ? "急がば回れ："
+                : waiting.kind === "endurance"
+                  ? "耐久："
+                  : ""}
+              {waiting.code ? `合言葉「${waiting.code}」で待っています` : "対戦相手を探しています"}
+            </h2>
             <p>{waiting.code ? "相手が同じ合言葉を入れると始まります。" : "見つかるとすぐに始まります。"}</p>
             {waiting.code && (
-              <button className="small" onClick={() => copyInvite("room", waiting.code!)}>
+              <button className="small" onClick={() => copyInvite(waiting.kind, waiting.code!)}>
                 {copied ? "コピーしました" : "招待リンクをコピー"}
               </button>
             )}
@@ -519,55 +734,101 @@ export default function Game() {
               setScreen("home");
             }}
           />
-        ) : screen === "versus" ? (
+        ) : screen === "solo" ? (
           <section className="card">
-            <h2>だれと対戦する？</h2>
-            <button className="choice" onClick={() => start(null)}>
-              だれかと
-              <small>今待っている人と自動でつながる</small>
+            <h2>1人で遊ぶ</h2>
+            <button className="choice" onClick={playSolo}>
+              ひとりで積み上げ
+              <small>何個積めるか挑戦！ランキング・コイン対応</small>
             </button>
-            <button className="choice" onClick={() => setScreen("friend")}>
-              友達と（1対1）
-              <small>同じ合言葉を入れた人とつながる</small>
+            <button className="choice" onClick={() => startCpu("race")}>
+              CPU 戦：急がば回れモード
+              <small>ランダム地形・先に {RACE_GOAL_HEIGHT}m 到達で勝ち（撃破で 👑）</small>
             </button>
-            <button className="choice" onClick={() => setScreen("brawl")}>
-              みんなで乱戦（最大 {MAX_BRAWL_PLAYERS} 人）
-              <small>同じ合言葉の部屋に集まって対戦</small>
-            </button>
-            <button className="choice" onClick={() => setScreen("cpu")}>
-              CPU と対戦
-              <small>ランダム地形・2 分割画面で CPU に挑む（撃破で 👑 獲得）</small>
+            <button className="choice" onClick={() => startCpu("endurance")}>
+              CPU 戦：耐久モード
+              <small>ランダム地形・落とさず耐え抜けば勝ち（撃破で 👑）</small>
             </button>
             <button className="plain" onClick={() => setScreen("home")}>
               もどる
             </button>
           </section>
-        ) : screen === "cpu" ? (
+        ) : screen === "versus" ? (
           <section className="card">
-            <h2>CPU 戦のルールを選ぶ</h2>
-            <button className="choice" onClick={() => startCpu("race")}>
-              急がば回れモード
-              <small>何度落としても OK！先に {RACE_GOAL_HEIGHT}m に届いた方が勝ち</small>
+            <h2>誰かと遊ぶ</h2>
+            <button className="choice" onClick={() => start(null, "room")}>
+              だれかと（1対1）
+              <small>今待っている人と交互に積んで対戦</small>
             </button>
-            <button className="choice" onClick={() => startCpu("endurance")}>
-              耐久モード
-              <small>1 手ずつ同じ個数を積み、落とさず耐え抜いた方が勝ち</small>
+            <button className="choice" onClick={() => setScreen("friend")}>
+              友達と（1対1）
+              <small>同じ合言葉を入れた人と対戦</small>
+            </button>
+            <button className="choice" onClick={() => setScreen("brawl")}>
+              みんなで乱戦（最大 {MAX_BRAWL_PLAYERS} 人）
+              <small>合言葉の部屋に集まって通常 / 急がば回れ / 耐久で対戦</small>
+            </button>
+            <button className="choice" onClick={() => setScreen("race-multi")}>
+              <span>
+                急がば回れモード（2 分割）<b className="pc-badge">PC版推奨</b>
+              </span>
+              <small>何度落としても OK！先に {RACE_GOAL_HEIGHT}m 到達した方が勝ち</small>
+            </button>
+            <button className="choice" onClick={() => setScreen("endurance-multi")}>
+              <span>
+                耐久モード（2 分割）<b className="pc-badge">PC版推奨</b>
+              </span>
+              <small>ランダム地形・1 手ずつ同じ個数を積んで耐久勝負</small>
+            </button>
+            <button className="plain" onClick={() => setScreen("home")}>
+              もどる
+            </button>
+          </section>
+        ) : screen === "race-multi" || screen === "endurance-multi" ? (
+          <section className="card">
+            <h2>{screen === "race-multi" ? "急がば回れモード（マルチ）" : "耐久モード（マルチ）"}</h2>
+            <button
+              className="choice"
+              onClick={() => start(null, screen === "race-multi" ? "race" : "endurance")}
+            >
+              だれかと
+              <small>今待っている人と自動でつながる</small>
+            </button>
+            <button
+              className="choice"
+              onClick={() => setScreen(screen === "race-multi" ? "race-friend" : "endurance-friend")}
+            >
+              友達と（合言葉）
+              <small>同じ合言葉を入れた人とつながる</small>
             </button>
             <button className="plain" onClick={() => setScreen("versus")}>
               もどる
             </button>
           </section>
-        ) : screen === "friend" || screen === "brawl" ? (
+        ) : screen === "friend" ||
+          screen === "brawl" ||
+          screen === "race-friend" ||
+          screen === "endurance-friend" ? (
           <form
             className="card"
             onSubmit={(e) => {
               e.preventDefault();
               if (!cleanCode) return;
               if (screen === "brawl") void enterBrawl(cleanCode);
-              else void start(cleanCode);
+              else if (screen === "race-friend") void start(cleanCode, "race");
+              else if (screen === "endurance-friend") void start(cleanCode, "endurance");
+              else void start(cleanCode, "room");
             }}
           >
-            <h2>{screen === "brawl" ? `みんなで乱戦（最大 ${MAX_BRAWL_PLAYERS} 人）` : "友達と対戦"}</h2>
+            <h2>
+              {screen === "brawl"
+                ? `みんなで乱戦（最大 ${MAX_BRAWL_PLAYERS} 人）`
+                : screen === "race-friend"
+                  ? "急がば回れ（友達と）"
+                  : screen === "endurance-friend"
+                    ? "耐久モード（友達と）"
+                    : "友達と対戦"}
+            </h2>
             <label>
               なまえ
               <input value={name} maxLength={12} placeholder="名無し" onChange={(e) => setName(e.target.value)} />
@@ -579,7 +840,19 @@ export default function Game() {
             <button className="small" disabled={!cleanCode}>
               部屋に入る
             </button>
-            <button type="button" className="plain" onClick={() => setScreen("versus")}>
+            <button
+              type="button"
+              className="plain"
+              onClick={() =>
+                setScreen(
+                  screen === "race-friend"
+                    ? "race-multi"
+                    : screen === "endurance-friend"
+                      ? "endurance-multi"
+                      : "versus",
+                )
+              }
+            >
               もどる
             </button>
           </form>
@@ -595,20 +868,25 @@ export default function Game() {
                 onBlur={() => saveName(name)}
               />
             </label>
-            <button className="play" onClick={() => setScreen("versus")}>
-              <span>
-                <PlayIcon />
-              </span>
-              対戦
-            </button>
-            <div className="more">
-              <button className="small" onClick={playSolo}>
+            <div className="play-pair">
+              <button className="play" onClick={() => setScreen("versus")}>
+                <span>
+                  <PlayIcon />
+                </span>
+                誰かと遊ぶ
+              </button>
+              <button className="play solo-play" onClick={() => setScreen("solo")}>
+                <span>
+                  <PlayIcon />
+                </span>
                 1人で遊ぶ
               </button>
+            </div>
+            <div className="more">
               <button className="small" onClick={() => setScreen("gacha")}>
                 スタンプガチャ
               </button>
-              <button className="small wide" onClick={() => setScreen("ranking")}>
+              <button className="small" onClick={() => setScreen("ranking")}>
                 ランキング
               </button>
             </div>

@@ -3,17 +3,26 @@ import { createId, joinRoom, type Member, type Room } from "./room";
 export const MIN_BRAWL_PLAYERS = 2;
 export const MAX_BRAWL_PLAYERS = 15;
 
-export type BrawlStart = { matchId: string; players: Member[] };
+export type BrawlMode = "classic" | "race" | "endurance";
+export type BrawlStart = { matchId: string; players: Member[]; mode: BrawlMode };
 
 export type BrawlLobby = {
+  setMode(mode: BrawlMode): void;
   start(): Promise<BrawlStart | null>;
   close(): void;
 };
 
 type Callbacks = {
   onMembers(members: Member[], hostId: string, full: boolean): void;
+  onMode(mode: BrawlMode): void;
   onStart(payload: BrawlStart): void;
 };
+
+const MODES = new Set<BrawlMode>(["classic", "race", "endurance"]);
+
+function isMode(v: unknown): v is BrawlMode {
+  return typeof v === "string" && MODES.has(v as BrawlMode);
+}
 
 function dedupeAndSort(list: Member[], me: Member): Member[] {
   const map = new Map<string, Member>();
@@ -41,7 +50,7 @@ function isMemberList(v: unknown): v is Member[] {
 
 /**
  * 乱戦モード用の合言葉ロビーに参加する。
- * 最大 15 人まで入室でき、ホスト（ID 最小）が「対戦を始める」を押すと全員同時に試合部屋へ移る。
+ * 最大 15 人まで入室でき、ホスト（ID 最小）がルールを選んで「対戦を始める」を押すと全員同時に試合部屋へ移る。
  */
 export async function joinBrawlLobby(
   online: boolean,
@@ -50,6 +59,7 @@ export async function joinBrawlLobby(
   callbacks: Callbacks,
 ): Promise<BrawlLobby> {
   let latest: Member[] = [me];
+  let mode: BrawlMode = "classic";
   let started = false;
   let room: Room | null = null;
 
@@ -60,6 +70,10 @@ export async function joinBrawlLobby(
     latest = seated;
     const hostId = seated[0]?.id ?? me.id;
     callbacks.onMembers(seated, hostId, full);
+    // 新しく入った人にも現在選択中のルールを同期する
+    if (hostId === me.id && room && !started) {
+      room.publish("mode", { mode }).catch(() => {});
+    }
   };
 
   room = await joinRoom(online, `brawl-${encodeURIComponent(code)}`, me, {
@@ -67,12 +81,19 @@ export async function joinBrawlLobby(
       if (!started) notify(list);
     },
     onMessage(_from, type, data) {
-      if (started || type !== "start") return;
-      const d = (data ?? {}) as { matchId?: unknown; players?: unknown };
+      if (started) return;
+      const d = (data ?? {}) as { matchId?: unknown; players?: unknown; mode?: unknown };
+      if (type === "mode" && isMode(d.mode)) {
+        mode = d.mode;
+        callbacks.onMode(mode);
+        return;
+      }
+      if (type !== "start") return;
       if (typeof d.matchId !== "string" || !isMemberList(d.players)) return;
       if (!d.players.some((p) => p.id === me.id)) return;
+      const chosen: BrawlMode = isMode(d.mode) ? d.mode : "classic";
       started = true;
-      callbacks.onStart({ matchId: d.matchId, players: d.players });
+      callbacks.onStart({ matchId: d.matchId, players: d.players, mode: chosen });
     },
   });
 
@@ -80,12 +101,19 @@ export async function joinBrawlLobby(
   notify(latest);
 
   return {
+    setMode(next: BrawlMode) {
+      if (started || !room) return;
+      if (latest[0]?.id !== me.id) return;
+      mode = next;
+      callbacks.onMode(mode);
+      room.publish("mode", { mode }).catch(() => {});
+    },
     async start() {
       if (started || !room) return null;
       const hostId = latest[0]?.id;
       if (hostId !== me.id || latest.length < MIN_BRAWL_PLAYERS) return null;
       started = true;
-      const payload: BrawlStart = { matchId: createId(), players: latest };
+      const payload: BrawlStart = { matchId: createId(), players: latest, mode };
       await room.publish("start", payload);
       return payload;
     },
