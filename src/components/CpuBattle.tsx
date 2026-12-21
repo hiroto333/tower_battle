@@ -182,6 +182,7 @@ export default function CpuBattle({ battle, onExit, soundButton }: Props) {
   useEffect(() => playTrack(over ? "result" : "battle"), [over]);
 
   const isRace = view.mode === "race";
+  const oppName = view.opponent.name;
 
   return (
     <main className={`battle split-battle ${desktop ? "desktop" : "mobile"}`}>
@@ -205,7 +206,7 @@ export default function CpuBattle({ battle, onExit, soundButton }: Props) {
             </span>
           </header>
           {!over && view.player.phase === "wait" && (
-            <p className="lane-status">CPU の結果を待っています…</p>
+            <p className="lane-status">{oppName} の結果を待っています…</p>
           )}
           {!over && (
             <div className="lane-rotate">
@@ -225,37 +226,61 @@ export default function CpuBattle({ battle, onExit, soundButton }: Props) {
         <section className="lane cpu-lane">
           <canvas ref={cpuCanvasRef} className="field" />
           <header className="lane-hud">
-            <span className="lane-name">CPU</span>
+            <span className="lane-name">
+              {oppName}
+              {view.opponent.crown && (
+                <b className="crown-tag">
+                  👑{view.opponent.crown > 1 ? `×${view.opponent.crown}` : ""}
+                </b>
+              )}
+            </span>
             <span className="lane-metric">
               {isRace
                 ? `${view.cpu.height.toFixed(1)} / ${RACE_GOAL_HEIGHT}m`
                 : `${view.cpu.count} 個・${view.cpu.height.toFixed(1)}m`}
             </span>
           </header>
-          {!over && view.cpu.phase === "wait" && <p className="lane-status">CPU クリア済み</p>}
+          {!over && view.cpu.phase === "wait" && <p className="lane-status">{oppName} クリア済み</p>}
         </section>
       </div>
 
       <div className="corner">
-        <button className="round quit" aria-label="対戦をやめる" title="やめる" onClick={onExit}>
+        <button
+          className="round quit"
+          aria-label="対戦をやめる"
+          title="やめる"
+          onClick={() => {
+            if (over || !view.online || confirm("対戦をやめますか？ 相手の勝ちになります")) onExit();
+          }}
+        >
           <ExitIcon />
         </button>
         {soundButton}
       </div>
 
       <div className="split-banner" role="status">
-        <span className="stage-chip">地形：{view.stageLabel}</span>
-        {isRace ? (
-          <span className="mode-chip">急がば回れ {view.elapsed.toFixed(1)}s</span>
+        {!view.connected ? (
+          <span className="mode-chip">再接続しています…</span>
         ) : (
-          <span className="mode-chip">耐久 {battle.player.turn + 1} 手目</span>
+          <>
+            <span className="stage-chip">地形：{view.stageLabel}</span>
+            {isRace ? (
+              <span className="mode-chip">急がば回れ {view.elapsed.toFixed(1)}s</span>
+            ) : (
+              <span className="mode-chip">耐久 {battle.player.turn + 1} 手目</span>
+            )}
+          </>
         )}
       </div>
 
       {view.intro && !over && (
         <div className="intro">
           <p className="versus">
-            {isRace ? `急がば回れ（目標 ${RACE_GOAL_HEIGHT}m）` : "耐久モード"}
+            {view.online
+              ? `${battle.me.name} VS ${oppName}`
+              : isRace
+                ? `急がば回れ（目標 ${RACE_GOAL_HEIGHT}m）`
+                : "耐久モード"}
           </p>
           <p>地形：{view.stageLabel}</p>
         </div>
@@ -277,16 +302,18 @@ function CpuResultPanel({
 }) {
   const wallet = useWallet();
   const { outcome, detail } = view.result!;
-  const heading = { win: "勝ち！", lose: "負け…", draw: "引き分け" }[outcome];
+  const heading = { win: "勝ち！", lose: "負け…", draw: "引き分け", aborted: "通信エラー" }[outcome];
+  const canRematch = battle.canRematch();
   return (
     <section className={`result ${outcome === "draw" ? "done" : outcome}`}>
       <div className="result-text">
         <h2>{heading}</h2>
         <p>{detail}</p>
         <p>
-          あなた {view.player.height.toFixed(1)} m / CPU {view.cpu.height.toFixed(1)} m（地形：{view.stageLabel}）
+          あなた {view.player.height.toFixed(1)} m / {view.opponent.name} {view.cpu.height.toFixed(1)} m（地形：
+          {view.stageLabel}）
         </p>
-        {outcome === "win" && (
+        {!view.online && outcome === "win" && (
           <p className="cpu-victory-badge">
             👑 CPU撃破！{wallet.cpuWins > 1 ? `（通算 ${wallet.cpuWins} 勝）` : "王冠バッジ獲得！"}
           </p>
@@ -298,11 +325,14 @@ function CpuResultPanel({
             </span>
           </p>
         )}
+        {view.online && view.rematch.peer && !view.rematch.mine && <p>相手が再戦を希望しています</p>}
       </div>
       <div className="result-actions">
-        <button className="big" onClick={() => battle.rematch()}>
-          もう一度（別の地形）
-        </button>
+        {canRematch && (
+          <button className="big" onClick={() => battle.rematch()} disabled={view.rematch.mine}>
+            {view.rematch.mine ? "相手を待っています…" : "もう一度（別の地形）"}
+          </button>
+        )}
         <button className="plain" onClick={onExit}>
           タイトルに戻る
         </button>
