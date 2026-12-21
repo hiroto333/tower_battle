@@ -335,6 +335,28 @@ input:focus-visible {
   paint-order: stroke fill;
 }
 
+.play-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  width: 100%;
+}
+
+.play-pair .play {
+  font-size: 18px;
+}
+
+.play-pair .play span {
+  width: 96px;
+  height: 96px;
+  font-size: 36px;
+}
+
+.play.solo-play span {
+  border-color: var(--pink);
+  color: var(--pink-text);
+}
+
 .play span {
   display: grid;
   place-items: center;
@@ -1537,6 +1559,127 @@ h3 {
 .split-battle.mobile .mode-chip {
   padding: 4px 10px;
   font-size: 12px;
+}
+
+/* PC版推奨バッジ・乱戦ロビーのモード選択 */
+.pc-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #e3f2fd;
+  color: var(--shade);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
+.brawl-modes {
+  display: grid;
+  gap: 6px;
+}
+
+.brawl-mode-list {
+  display: grid;
+  gap: 6px;
+}
+
+.brawl-mode-btn {
+  display: grid;
+  gap: 2px;
+  padding: 8px 12px;
+  border: 3px solid #d5ebf5;
+  border-radius: 12px;
+  background: #f5fbfe;
+  text-align: left;
+  font-size: 14px;
+}
+
+.brawl-mode-btn small {
+  font-size: 11px;
+  opacity: 0.8;
+}
+
+.brawl-mode-btn.selected {
+  border-color: var(--pink);
+  background: #fff0f7;
+}
+
+.brawl-mode-btn:disabled {
+  opacity: 1;
+}
+
+.brawl-mode-btn:disabled:not(.selected) {
+  opacity: 0.55;
+}
+
+/* みんなで乱戦（多人数 2 分割・観戦グリッド） */
+.multi-others {
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr));
+  grid-auto-rows: minmax(0, 1fr);
+  gap: 3px;
+  padding-top: calc(var(--safe-top) + 64px);
+  background: rgb(255 255 255 / 0.75);
+}
+
+.mini-lane {
+  position: relative;
+  overflow: hidden;
+  background: var(--sky);
+}
+
+.mini-lane.out {
+  filter: grayscale(0.75) opacity(0.75);
+}
+
+.mini-hud {
+  position: absolute;
+  z-index: 2;
+  top: 4px;
+  right: 4px;
+  left: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.mini-name,
+.mini-metric {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.88);
+  color: var(--ink);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.mini-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mini-status {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  left: 50%;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgb(23 65 90 / 0.85);
+  color: #fff;
+  font-size: 12px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.mini-status.ok {
+  background: #1f9d3a;
 }
 
 .battle.desktop .stats {
