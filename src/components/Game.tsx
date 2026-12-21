@@ -769,15 +769,11 @@ export default function Game() {
               <small>合言葉の部屋に集まって通常 / 急がば回れ / 耐久で対戦</small>
             </button>
             <button className="choice" onClick={() => setScreen("race-multi")}>
-              <span>
-                急がば回れモード（2 分割）<b className="pc-badge">PC版推奨</b>
-              </span>
+              急がば回れモード（2 分割）
               <small>何度落としても OK！先に {RACE_GOAL_HEIGHT}m 到達した方が勝ち</small>
             </button>
             <button className="choice" onClick={() => setScreen("endurance-multi")}>
-              <span>
-                耐久モード（2 分割）<b className="pc-badge">PC版推奨</b>
-              </span>
+              耐久モード（2 分割）
               <small>ランダム地形・1 手ずつ同じ個数を積んで耐久勝負</small>
             </button>
             <button className="plain" onClick={() => setScreen("home")}>
