@@ -49,3 +49,10 @@ alter table public.players add column if not exists best_at timestamptz;
 
 create index if not exists players_best_idx
   on public.players (best_count desc, best_height desc, best_at);
+
+-- いとけんゲーム（スイカゲーム風）の最高スコア（ランキング用）
+alter table public.players add column if not exists itoken_best_score integer not null default 0 check (itoken_best_score >= 0);
+alter table public.players add column if not exists itoken_best_at timestamptz;
+
+create index if not exists players_itoken_best_idx
+  on public.players (itoken_best_score desc, itoken_best_at);
