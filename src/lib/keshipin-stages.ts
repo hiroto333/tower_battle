@@ -69,16 +69,16 @@ export const KESHI_STAGES: KeshiStage[] = [
     halfW: 8.4,
     halfH: 11.2,
     floors: [
-      // 上の島・下の島（外周 x = ±8.2 で橋とピッタリ面一に揃える）
-      { x: 0, y: -7.0, hw: 8.2, hh: 4.2 },
-      { x: 0, y: 7.0, hw: 8.2, hh: 4.2 },
-      // 両端をつなぐ橋（x = ±6.7, hw = 1.5 → 外端 ±8.2）
-      { x: -6.7, y: 0, hw: 1.5, hh: 3.6 },
-      { x: 6.7, y: 0, hw: 1.5, hh: 3.6 },
+      // 上の島・下の島（隙間が広すぎないよう奥行を拡大、外周 x = ±8.2 で橋と面一）
+      { x: 0, y: -6.85, hw: 8.2, hh: 4.55 },
+      { x: 0, y: 6.85, hw: 8.2, hh: 4.55 },
+      // 両端をつなぐ太めの橋（x = ±6.25, hw = 1.95 → 外端 ±8.2）
+      { x: -6.25, y: 0, hw: 1.95, hh: 3.4 },
+      { x: 6.25, y: 0, hw: 1.95, hh: 3.4 },
       // 中央の中州＋左右の連絡橋
-      { x: 0, y: 0, hw: 2.6, hh: 2.1 },
-      { x: -3.9, y: 0, hw: 1.9, hh: 0.95 },
-      { x: 3.9, y: 0, hw: 1.9, hh: 0.95 },
+      { x: 0, y: 0, hw: 2.9, hh: 2.2 },
+      { x: -3.7, y: 0, hw: 2.1, hh: 1.35 },
+      { x: 3.7, y: 0, hw: 2.1, hh: 1.35 },
     ],
     obstacles: [
       { kind: "bumper", x: 0, y: 0, r: 0.9 },
@@ -97,7 +97,7 @@ export const KESHI_STAGES: KeshiStage[] = [
     halfW: 8.4,
     halfH: 11.2,
     floors: [{ x: 0, y: 0, hw: 8.4, hh: 11.2 }],
-    holes: [{ x: 0, y: 0, hw: 2.6, hh: 2.8 }],
+    holes: [{ x: 0, y: 0, hw: 1.85, hh: 1.95 }],
     obstacles: [
       { kind: "bumper", x: -3.4, y: -3.4, r: 0.85 },
       { kind: "bumper", x: 3.4, y: -3.4, r: 0.85 },
@@ -139,18 +139,18 @@ export const KESHI_STAGES: KeshiStage[] = [
     halfW: 8.8,
     halfH: 11.2,
     floors: [
-      { x: 0, y: 0, hw: 4.4, hh: 10.6 },
-      { x: -7.1, y: 0, hw: 1.7, hh: 6.85 },
-      { x: 7.1, y: 0, hw: 1.7, hh: 6.85 },
-      { x: -5.4, y: -5.6, hw: 2.0, hh: 1.25 },
-      { x: 5.4, y: -5.6, hw: 2.0, hh: 1.25 },
-      { x: -5.4, y: 5.6, hw: 2.0, hh: 1.25 },
-      { x: 5.4, y: 5.6, hw: 2.0, hh: 1.25 },
+      { x: 0, y: 0, hw: 4.65, hh: 10.6 },
+      { x: -6.8, y: 0, hw: 2.0, hh: 6.95 },
+      { x: 6.8, y: 0, hw: 2.0, hh: 6.95 },
+      { x: -5.4, y: -5.3, hw: 2.1, hh: 1.65 },
+      { x: 5.4, y: -5.3, hw: 2.1, hh: 1.65 },
+      { x: -5.4, y: 5.3, hw: 2.1, hh: 1.65 },
+      { x: 5.4, y: 5.3, hw: 2.1, hh: 1.65 },
     ],
     obstacles: [
       { kind: "block", x: 0, y: 0, hw: 1.7, hh: 0.4, angle: 0, label: "ruler" },
-      { kind: "bumper", x: -7.1, y: 0, r: 0.8 },
-      { kind: "bumper", x: 7.1, y: 0, r: 0.8 },
+      { kind: "bumper", x: -6.9, y: 0, r: 0.8 },
+      { kind: "bumper", x: 6.9, y: 0, r: 0.8 },
     ],
     spawns: [
       [0, -7.4],
@@ -164,12 +164,12 @@ export const KESHI_STAGES: KeshiStage[] = [
     halfW: 8.6,
     halfH: 11.4,
     floors: [
-      { x: -1.4, y: -7.4, hw: 6.8, hh: 3.8 },
-      { x: 1.6, y: 0, hw: 6.6, hh: 3.2 },
-      { x: -1.4, y: 7.4, hw: 6.8, hh: 3.8 },
-      { x: 4.1, y: -3.8, hw: 1.8, hh: 1.6 },
-      { x: 4.1, y: 3.8, hw: 1.8, hh: 1.6 },
-      { x: -6.4, y: 0, hw: 1.8, hh: 4.8 },
+      { x: -1.4, y: -7.25, hw: 6.9, hh: 4.05 },
+      { x: 1.5, y: 0, hw: 6.7, hh: 3.5 },
+      { x: -1.4, y: 7.25, hw: 6.9, hh: 4.05 },
+      { x: 4.1, y: -3.7, hw: 2.25, hh: 1.85 },
+      { x: 4.1, y: 3.7, hw: 2.25, hh: 1.85 },
+      { x: -6.2, y: 0, hw: 2.05, hh: 5.0 },
     ],
     obstacles: [
       { kind: "bumper", x: 1.8, y: 0, r: 0.95 },
@@ -188,17 +188,22 @@ export function stageByIndex(index: number): KeshiStage {
   return KESHI_STAGES[safe];
 }
 
-/** 座標 (x, y) がステージ上の床から落ちているかどうか */
-export function isOffStage(stage: KeshiStage, x: number, y: number): boolean {
+/** 実際のけしピンらしく、重心が少し縁からはみ出しても耐える猶予幅（m） */
+export const LEDGE_GRACE = 0.55;
+
+/** 座標 (x, y) が（猶予 grace 込みで）ステージ上の床から外れているかどうか */
+export function isOffStage(stage: KeshiStage, x: number, y: number, grace = LEDGE_GRACE): boolean {
   if (stage.holes) {
     for (const h of stage.holes) {
-      if (Math.abs(x - h.x) <= h.hw && Math.abs(y - h.y) <= h.hh) {
+      const innerW = Math.max(0.15, h.hw - grace);
+      const innerH = Math.max(0.15, h.hh - grace);
+      if (Math.abs(x - h.x) < innerW && Math.abs(y - h.y) < innerH) {
         return true;
       }
     }
   }
   for (const f of stage.floors) {
-    if (Math.abs(x - f.x) <= f.hw && Math.abs(y - f.y) <= f.hh) {
+    if (Math.abs(x - f.x) <= f.hw + grace && Math.abs(y - f.y) <= f.hh + grace) {
       return false;
     }
   }
