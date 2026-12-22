@@ -1826,6 +1826,31 @@ h3 {
   object-fit: contain;
 }
 
+.ranking-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 14px;
+  background: #e6f4fa;
+}
+
+.ranking-tab {
+  min-height: 38px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  color: var(--ink);
+  font-family: var(--pop-font);
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.ranking-tab.active {
+  background: #fff;
+  color: var(--pink-text);
+  box-shadow: 0 2px 6px rgb(11 111 156 / 0.14);
+}
+
 .battle.desktop .stats {
   display: flex;
   gap: 20px;
