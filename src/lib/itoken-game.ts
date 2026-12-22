@@ -2,6 +2,7 @@ import { Body, Box, Polygon, Vec2, World } from "planck";
 import type { Sticker } from "./assets";
 import type { MatchEvents, Sound } from "./match";
 import { radiusOf, STEP } from "./physics";
+import { recordItokenScore } from "./records";
 import type { Member, Room } from "./room";
 
 export const BOX_HALF = 3.8;
@@ -544,6 +545,7 @@ export class ItokenGameEngine {
           this.isNewBest = true;
           writeBestScore(this.bestScore);
         }
+        recordItokenScore(myScore);
         this.finish({
           outcome: "done",
           reason: "fell",

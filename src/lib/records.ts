@@ -86,3 +86,81 @@ export async function fetchRanking(): Promise<RankingState> {
     return "error";
   }
 }
+
+// ---- いとけんゲーム（スイカゲーム風）ランキング ----
+
+export type ItokenRankingEntry = { rank: number; name: string; score: number; me: boolean };
+export type ItokenRanking = {
+  top: ItokenRankingEntry[];
+  me: { rank: number; score: number } | null;
+  total: number;
+};
+export type ItokenRankingState = ItokenRanking | "unavailable" | "error";
+
+const ITOKEN_KEY = "itoken-suika-best";
+const itokenListeners = new Set<() => void>();
+let itokenCache: { raw: string | null; best: number } = { raw: null, best: 0 };
+
+function readItokenBest(): number {
+  const raw = localStorage.getItem(ITOKEN_KEY);
+  if (raw !== itokenCache.raw) {
+    const n = Number(raw);
+    itokenCache = { raw, best: Number.isSafeInteger(n) && n > 0 ? n : 0 };
+  }
+  return itokenCache.best;
+}
+
+function writeItokenBest(score: number) {
+  const raw = String(score);
+  localStorage.setItem(ITOKEN_KEY, raw);
+  itokenCache = { raw, best: score };
+  itokenListeners.forEach((f) => f());
+}
+
+function subscribeItoken(onChange: () => void) {
+  itokenListeners.add(onChange);
+  addEventListener("storage", onChange);
+  return () => {
+    itokenListeners.delete(onChange);
+    removeEventListener("storage", onChange);
+  };
+}
+
+export const useItokenBest = () => useSyncExternalStore(subscribeItoken, readItokenBest, () => 0);
+
+async function sendItokenBest(score: number) {
+  const res = await fetch("/api/player/itoken-record", {
+    method: "POST",
+    headers: authHeaders(),
+    body: JSON.stringify({ score }),
+    cache: "no-store",
+  });
+  if (!res.ok) return;
+  const data = (await res.json()) as { score?: number };
+  if (typeof data.score === "number" && data.score > readItokenBest()) {
+    writeItokenBest(data.score);
+  }
+}
+
+/** いとけんゲームのスコアを更新・送信する */
+export function recordItokenScore(score: number) {
+  if (!Number.isSafeInteger(score) || score <= 0) return;
+  if (score > readItokenBest()) writeItokenBest(score);
+  if (isSynced()) void sendItokenBest(score).catch(() => {});
+}
+
+export async function fetchItokenRanking(): Promise<ItokenRankingState> {
+  try {
+    await initAccount();
+    const local = readItokenBest();
+    if (local > 0 && isSynced()) await sendItokenBest(local).catch(() => {});
+    const res = await fetch("/api/itoken-ranking", { headers: authHeaders(), cache: "no-store" });
+    if (res.status === 503) return "unavailable";
+    if (!res.ok) return "error";
+    const data = (await res.json()) as ItokenRanking;
+    if (data.me && data.me.score > readItokenBest()) writeItokenBest(data.me.score);
+    return data;
+  } catch {
+    return "error";
+  }
+}
