@@ -56,3 +56,16 @@ alter table public.players add column if not exists itoken_best_at timestamptz;
 
 create index if not exists players_itoken_best_idx
   on public.players (itoken_best_score desc, itoken_best_at);
+
+-- けしピンバトル用の解放済みステッカー（ステッカーガチャで獲得）
+create table if not exists public.player_stickers (
+  player_id uuid not null references public.players(id) on delete cascade,
+  sticker_name text not null,
+  count integer not null default 1 check (count > 0),
+  obtained_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  primary key (player_id, sticker_name)
+);
+
+alter table public.player_stickers enable row level security;
+grant all on table public.player_stickers to service_role;
