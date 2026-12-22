@@ -8,7 +8,7 @@ const MIN_HEIGHT = 15;
 export type Scene = {
   tower: Tower;
   /** 構えているステッカー */
-  aim?: { sticker: number; pose: Pose };
+  aim?: { sticker: number; pose: Pose; scale?: number };
   /** ここまでは画面に入れたい高さ */
   reach: number;
   /** 操作ボタンや表示に隠れる上下の幅（px） */
@@ -87,8 +87,8 @@ export class Renderer {
     this.clouds(rest);
     if (goalY !== undefined) this.goalLine(goalY);
     this.ground(tower);
-    tower.poses().forEach((pose, i) => this.sticker(tower.pieces[i].sticker, pose));
-    if (aim) this.sticker(aim.sticker, aim.pose);
+    tower.poses().forEach((pose, i) => this.sticker(tower.pieces[i].sticker, pose, tower.pieces[i].scale));
+    if (aim) this.sticker(aim.sticker, aim.pose, aim.scale ?? 1);
     if (confetti !== undefined) this.confetti(confetti);
   }
 
@@ -198,13 +198,14 @@ export class Renderer {
     ctx.fillRect(x(-STAGE_HALF), y(0), STAGE_HALF * 2 * this.scale, this.scale * 0.13);
   }
 
-  private sticker(index: number, [px, py, a]: Pose) {
+  private sticker(index: number, [px, py, a]: Pose, pieceScale = 1) {
     const { ctx, scale } = this;
     const s = this.stickers[index];
+    const k = scale * pieceScale;
     ctx.save();
     ctx.translate(this.x(px), this.y(py));
     ctx.rotate(-a);
-    ctx.drawImage(this.images[index], -s.cx * scale, -s.cy * scale, s.w * scale, s.h * scale);
+    ctx.drawImage(this.images[index], -s.cx * k, -s.cy * k, s.w * k, s.h * k);
     ctx.restore();
   }
 

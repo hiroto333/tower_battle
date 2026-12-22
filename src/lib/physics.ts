@@ -1,5 +1,6 @@
 import { Body, Box, Polygon, Vec2, World } from "planck";
 import type { Sticker } from "./assets";
+import type { ChaosRules } from "./chaos";
 
 export const STAGE_HALF = 3.1;
 export const STAGE_THICK = 0.45;
@@ -13,7 +14,7 @@ const MAX_SIM = 12;
 
 /** x, y, 角度 */
 export type Pose = [number, number, number];
-export type Piece = { sticker: number; body: Body };
+export type Piece = { sticker: number; body: Body; scale: number };
 
 /** 凸ポリゴン（反時計回り）の集合で表す床の形状 */
 export type StageShape = {
@@ -163,26 +164,41 @@ export function createRandomStage(seed: number): StageShape {
 export class Tower {
   readonly pieces: Piece[] = [];
   readonly stage: StageShape | null;
+  readonly chaos: ChaosRules | null;
   simTime = 0;
   landed = false;
-  private world = new World({ gravity: { x: 0, y: -13 }, allowSleep: true });
+  private world: World;
   private calm = 0;
   private droppedAny = false;
+  private quakeTimer = 0;
 
-  constructor(private stickers: Sticker[], stage: StageShape | null = null) {
+  constructor(
+    private stickers: Sticker[],
+    stage: StageShape | null = null,
+    chaos: ChaosRules | null = null,
+  ) {
     this.stage = stage;
+    this.chaos = chaos;
+    const gravityY =
+      chaos?.heavyGravity && !chaos?.lowGravity
+        ? -26
+        : chaos?.lowGravity && !chaos?.heavyGravity
+          ? -4.6
+          : -13;
+    this.world = new World({ gravity: { x: 0, y: gravityY }, allowSleep: true });
+    const stageFriction = chaos?.slippery ? 0.04 : 0.9;
     const body = this.world.createBody();
     if (stage) {
       for (const poly of stage.polys) {
         body.createFixture({
           shape: new Polygon(poly.map(([px, py]) => new Vec2(px, py))),
-          friction: 0.9,
+          friction: stageFriction,
         });
       }
     } else {
       body.createFixture({
         shape: new Box(STAGE_HALF, STAGE_THICK / 2, new Vec2(0, -STAGE_THICK / 2)),
-        friction: 0.9,
+        friction: stageFriction,
       });
     }
     this.world.on("begin-contact", () => {
@@ -190,33 +206,48 @@ export class Tower {
     });
   }
 
-  add(sticker: number, [x, y, a]: Pose) {
+  add(sticker: number, [x, y, a]: Pose, scale = 1) {
     const body = this.world.createBody({
       type: "dynamic",
       position: { x, y },
       angle: a,
-      angularDamping: 4,
+      angularDamping: this.chaos?.bouncy ? 1.2 : 4,
     });
+    const friction = this.chaos?.slippery ? 0.04 : 1;
+    const restitution = this.chaos?.bouncy ? 0.68 : 0;
     for (const poly of this.stickers[sticker].polys)
       body.createFixture({
-        shape: new Polygon(poly.map(([px, py]) => new Vec2(px, py))),
+        shape: new Polygon(poly.map(([px, py]) => new Vec2(px * scale, py * scale))),
         density: 1,
-        friction: 1,
-        restitution: 0,
+        friction,
+        restitution,
       });
-    this.pieces.push({ sticker, body });
+    this.pieces.push({ sticker, body, scale });
     this.simTime = 0;
     this.calm = 0;
     this.landed = false;
     this.droppedAny = false;
+    this.quakeTimer = 0.7;
   }
 
   /** 1 ステップ進める。決着がついたら結果を返す */
   step(): "moving" | "settled" | "fell" {
+    const maxSpeed = this.chaos?.heavyGravity ? MAX_FALL_SPEED * 1.7 : MAX_FALL_SPEED;
     if (!this.landed) {
       const body = this.pieces.at(-1)?.body;
       const v = body?.getLinearVelocity();
-      if (body && v && v.y < -MAX_FALL_SPEED) body.setLinearVelocity({ x: v.x, y: -MAX_FALL_SPEED });
+      if (body && v && v.y < -maxSpeed) body.setLinearVelocity({ x: v.x, y: -maxSpeed });
+    }
+    if (this.chaos?.quake) {
+      this.quakeTimer -= STEP;
+      if (this.quakeTimer <= 0) {
+        this.quakeTimer = 0.65;
+        const dir = Math.sin(this.simTime * 19.7 + this.pieces.length * 3.1) >= 0 ? 1 : -1;
+        for (const { body } of this.pieces) {
+          body.setAwake(true);
+          body.applyLinearImpulse(new Vec2(dir * body.getMass() * 1.45, 0), body.getWorldCenter(), true);
+        }
+      }
     }
     this.world.step(STEP, 10, 8);
     this.simTime += STEP;
@@ -298,16 +329,16 @@ export class Tower {
         for (const [, y] of poly) top = Math.max(top, y);
       }
     }
-    for (const { sticker, body } of this.pieces)
+    for (const { sticker, body, scale } of this.pieces)
       for (const poly of this.stickers[sticker].polys)
-        for (const [x, y] of poly) top = Math.max(top, body.getWorldPoint({ x, y }).y);
+        for (const [x, y] of poly) top = Math.max(top, body.getWorldPoint({ x: x * scale, y: y * scale }).y);
     return top;
   }
 }
 
 /** 落とし始める高さ。タワーとの間を広めに空ける */
-export function spawnHeight(top: number, s: Sticker): number {
-  return Math.max(7, top + 4) + radiusOf(s);
+export function spawnHeight(top: number, s: Sticker, scale = 1): number {
+  return Math.max(7, top + 4) + radiusOf(s) * scale;
 }
 
 export function radiusOf(s: Sticker): number {
