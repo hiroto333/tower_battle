@@ -356,17 +356,26 @@ export default function Game() {
     return () => clearTimeout(timer);
   }, [bonus]);
 
-  const player = (): Member => {
+  const cleanName = name.trim().slice(0, 12);
+  const hasValidName = cleanName.length > 0 && cleanName !== "名無し";
+
+  const requirePlayer = (): Member | null => {
     const trimmed = saveName(name);
+    if (!trimmed || trimmed === "名無し") {
+      setError("なまえを入力してください（「名無し」は使えません）");
+      return null;
+    }
     const wins = getCpuWins();
     return {
       id: createId(),
-      name: trimmed || "名無し",
+      name: trimmed,
       crown: wins > 0 ? wins : undefined,
     };
   };
 
   async function start(roomCode: string | null, kind: MatchKind = "room") {
+    const me = requirePlayer();
+    if (!me) return;
     search.current?.abort();
     lobby.current?.close();
     lobby.current = null;
@@ -378,7 +387,6 @@ export default function Game() {
     setCopied(false);
     setWaiting({ code: roomCode, kind });
     try {
-      const me = player();
       const useAbly = await isOnline();
       setOnline(useAbly);
       const prefix = kind === "room" ? "" : `${kind}-`;
@@ -450,6 +458,8 @@ export default function Game() {
   }
 
   async function enterBrawl(roomCode: string) {
+    const me = requirePlayer();
+    if (!me) return;
     search.current?.abort();
     lobby.current?.close();
     lobby.current = null;
@@ -458,7 +468,6 @@ export default function Game() {
     const { signal } = controller;
     setError("");
     setCopied(false);
-    const me = player();
     setBrawl({
       code: roomCode,
       me,
@@ -543,7 +552,12 @@ export default function Game() {
   }
 
   function playSolo() {
-    setMatch(new Match(stickers, createId(), player(), [], null, practice));
+    const me = requirePlayer();
+    if (!me) {
+      setScreen("home");
+      return;
+    }
+    setMatch(new Match(stickers, createId(), me, [], null, practice));
   }
 
   function cancel() {
@@ -555,7 +569,11 @@ export default function Game() {
   }
 
   function startCpu(mode: CpuMode) {
-    const me = player();
+    const me = requirePlayer();
+    if (!me) {
+      setScreen("home");
+      return;
+    }
     setCpuBattle(new CpuBattleEngine(stickers, createId(), me, mode, cpuMatchEvents));
   }
 
@@ -827,13 +845,24 @@ export default function Game() {
             </h2>
             <label>
               なまえ
-              <input value={name} maxLength={12} placeholder="名無し" onChange={(e) => setName(e.target.value)} />
+              <input
+                value={name}
+                maxLength={12}
+                placeholder="なまえを入力"
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (error) setError("");
+                }}
+              />
             </label>
             <label>
               合言葉
               <input value={code} maxLength={20} placeholder="例：ゼミ室" onChange={(e) => setCode(e.target.value)} />
             </label>
-            <button className="small" disabled={!cleanCode}>
+            {!hasValidName && (
+              <p className="hint">なまえを入力すると部屋に入れます（「名無し」は使えません）</p>
+            )}
+            <button className="small" disabled={!cleanCode || !hasValidName}>
               部屋に入る
             </button>
             <button
@@ -859,19 +888,25 @@ export default function Game() {
               <input
                 value={name}
                 maxLength={12}
-                placeholder="名無し"
-                onChange={(e) => setName(e.target.value)}
+                placeholder="なまえを入力"
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (error) setError("");
+                }}
                 onBlur={() => saveName(name)}
               />
             </label>
+            {!hasValidName && (
+              <p className="note">なまえを入力すると遊べます（「名無し」は使えません）</p>
+            )}
             <div className="play-pair">
-              <button className="play" onClick={() => setScreen("versus")}>
+              <button className="play" disabled={!hasValidName} onClick={() => setScreen("versus")}>
                 <span>
                   <PlayIcon />
                 </span>
                 誰かと遊ぶ
               </button>
-              <button className="play solo-play" onClick={() => setScreen("solo")}>
+              <button className="play solo-play" disabled={!hasValidName} onClick={() => setScreen("solo")}>
                 <span>
                   <PlayIcon />
                 </span>
