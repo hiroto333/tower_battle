@@ -1771,11 +1771,64 @@ h3 {
 }
 
 /* いとけんゲーム（スイカゲーム風） */
-.next-chip {
+.itoken-hud {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.itoken-hud-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.drop-timer {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.92);
+  color: var(--ink);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.drop-timer.hurry {
+  background: #ffe0e6;
+  color: #d91c4b;
+}
+
+.drop-timer-bar {
+  display: block;
+  width: 48px;
+  height: 7px;
+  border-radius: 999px;
+  background: #d8e7f0;
+  overflow: hidden;
+}
+
+.drop-timer-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--sky);
+  transition: width 0.08s linear;
+}
+
+.drop-timer.hurry .drop-timer-bar i {
+  background: #ff3b5c;
+}
+
+.next-queue {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-end;
+  gap: 6px;
+  padding: 3px 10px;
   border-radius: 999px;
   background: #fff3cf;
   color: var(--orange);
@@ -1783,9 +1836,27 @@ h3 {
   font-weight: 700;
 }
 
-.next-chip img {
+.next-label {
+  letter-spacing: 0.04em;
+}
+
+.next-slot {
+  display: grid;
+  place-items: center;
   width: 24px;
   height: 24px;
+  opacity: 0.78;
+}
+
+.next-slot.first {
+  width: 32px;
+  height: 32px;
+  opacity: 1;
+}
+
+.next-slot img {
+  width: 100%;
+  height: 100%;
   object-fit: contain;
 }
 
@@ -1797,26 +1868,50 @@ h3 {
   left: 8px;
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 5px 10px;
-  border-radius: 999px;
-  background: rgb(255 255 255 / 0.88);
-  pointer-events: none;
+  justify-content: safe center;
+  gap: 2px;
+  padding: 6px 10px;
+  border-radius: 16px;
+  background: rgb(255 255 255 / 0.92);
   overflow-x: auto;
+}
+
+.evo-edge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #e6f4fa;
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.evo-edge.goal {
+  background: #ffefc2;
+  color: var(--orange);
+}
+
+.evo-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.evo-arrow {
+  color: #6b8fa3;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
 }
 
 .evo-item {
   display: grid;
   place-items: center;
   flex: none;
-  width: 34px;
-  height: 34px;
 }
 
 .evo-item.goal {
-  width: 44px;
-  height: 44px;
   filter: drop-shadow(0 0 4px var(--sun));
 }
 
