@@ -47,6 +47,8 @@ const INTRO_MS = 600;
 const ROUND_BANNER_MS = 1400;
 const CPU_THINK_MS = 680;
 const FALL_DURATION = 0.55;
+/** 狭い隙間を高速で飛び越えたり角をかすめたりした時に即落ちしない滞空猶予（秒） */
+const FALL_AIR_LIMIT = 0.12;
 const MAGNUS_CURVE = 0.22;
 const LINEAR_DAMPING = 1.95;
 const ANGULAR_DAMPING = 2.0;
@@ -231,6 +233,59 @@ function applyShotToBody(body: Body, rx: number, ry: number, ix: number, iy: num
   body.applyAngularImpulse(torque, true);
 }
 
+/**
+ * ステッカー（単体・合体機）が床に支えられているか判定する。
+ * 重心が縁猶予内にあればセーフ、さらに外れていてもパーツや外周接地点の 40% 以上が床に残っていれば橋渡し・引っ掛かりで耐える。
+ */
+function isFighterUnsupported(
+  stage: KeshiStage,
+  body: Body,
+  fighter: KeshiFighter,
+  stickers: Sticker[],
+): boolean {
+  const center = body.getWorldCenter();
+  if (!isOffStage(stage, center.x, center.y)) return false;
+
+  const pos = body.getPosition();
+  const ang = body.getAngle();
+  const cos = Math.cos(ang);
+  const sin = Math.sin(ang);
+  const r = Math.min(1.25, fighterRadius(fighter, stickers) * 0.52);
+
+  let supported = 0;
+  let total = 4 + fighter.length;
+
+  const cardinals: [number, number][] = [
+    [r, 0],
+    [-r, 0],
+    [0, r],
+    [0, -r],
+  ];
+  for (const [ox, oy] of cardinals) {
+    if (!isOffStage(stage, center.x + ox, center.y + oy, 0.22)) {
+      supported++;
+    }
+  }
+  for (const p of fighter) {
+    const wx = pos.x + p.x * cos - p.y * sin;
+    const wy = pos.y + p.x * sin + p.y * cos;
+    if (!isOffStage(stage, wx, wy, 0.28)) {
+      supported++;
+    }
+  }
+  if (total <= 0) total = 1;
+  return supported / total < 0.4;
+}
+
+/** 滞空時間を進めて落下確定したかを返す（高速滑走中は狭い隙間をスキム通過できる） */
+function advanceFallAirTime(currentAir: number, body: Body, unsupported: boolean): number {
+  if (!unsupported) return 0;
+  const v = body.getLinearVelocity();
+  const speed = Math.hypot(v.x, v.y);
+  const rate = speed < 1.6 ? 2.4 : speed < 4.0 ? 1.4 : 1.0;
+  return currentAir + STEP * rate;
+}
+
 type CpuShot = { rx: number; ry: number; ix: number; iy: number };
 
 /** 1 発の候補を本番と完全同一の物理減衰・停止条件まで進めて評価する */
@@ -249,6 +304,8 @@ function evaluateCpuCandidate(
 
   let p0FellStep = -1;
   let p1FellStep = -1;
+  let air0 = 0;
+  let air1 = 0;
   let hitPlayer = false;
   let minDistToPlayer = Infinity;
   let calm = 0;
@@ -269,8 +326,14 @@ function evaluateCpuCandidate(
 
     const pos0 = b0.getWorldCenter();
     const pos1 = b1.getWorldCenter();
-    if (p0FellStep < 0 && isOffStage(stage, pos0.x, pos0.y)) p0FellStep = step;
-    if (p1FellStep < 0 && isOffStage(stage, pos1.x, pos1.y)) p1FellStep = step;
+    if (p0FellStep < 0) {
+      air0 = advanceFallAirTime(air0, b0, isFighterUnsupported(stage, b0, p0.parts, stickers));
+      if (air0 >= FALL_AIR_LIMIT) p0FellStep = step;
+    }
+    if (p1FellStep < 0) {
+      air1 = advanceFallAirTime(air1, b1, isFighterUnsupported(stage, b1, p1.parts, stickers));
+      if (air1 >= FALL_AIR_LIMIT) p1FellStep = step;
+    }
     if (p0FellStep >= 0 && p1FellStep >= 0) break;
 
     if (p0FellStep < 0 && p1FellStep < 0) {
@@ -480,6 +543,7 @@ export class KeshipinEngine {
   private seedBase: string;
   private fallen: [boolean, boolean] = [false, false];
   private fallProgress: [number, number] = [0, 0];
+  private airTime: [number, number] = [0, 0];
   private round = 1;
   private matchRound = 1;
   private scores: [number, number] = [0, 0];
@@ -651,6 +715,7 @@ export class KeshipinEngine {
   private resetForNextRound(startingTurn: 0 | 1, newStage = true) {
     this.fallen = [false, false];
     this.fallProgress = [0, 0];
+    this.airTime = [0, 0];
     this.settleCount = 0;
     this.turn = startingTurn;
     this.impacts = [];
@@ -793,10 +858,13 @@ export class KeshipinEngine {
     const stage = this.stage;
     for (let i = 0; i < 2; i++) {
       const b = this.bodies[i];
-      const pos = b.getWorldCenter();
-      if (!this.fallen[i] && isOffStage(stage, pos.x, pos.y)) {
-        this.fallen[i] = true;
-        this.events.onSound("lose");
+      if (!this.fallen[i]) {
+        const unsupported = isFighterUnsupported(stage, b, this.fighters[i], this.stickers);
+        this.airTime[i] = advanceFallAirTime(this.airTime[i], b, unsupported);
+        if (this.airTime[i] >= FALL_AIR_LIMIT) {
+          this.fallen[i] = true;
+          this.events.onSound("lose");
+        }
       }
       if (this.fallen[i]) {
         this.fallProgress[i] = Math.min(1, this.fallProgress[i] + STEP / FALL_DURATION);
