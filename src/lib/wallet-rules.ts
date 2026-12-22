@@ -1,11 +1,17 @@
-import { stamps, type Rarity } from "./assets";
+import { stamps, stickers, type Rarity } from "./assets";
 import type { Result } from "./match";
 
 export const FIRST_COINS = 100;
 export const DAILY_COINS = 10;
 export const GACHA_COST = 10;
+export const STICKER_GACHA_COST = 10;
 const WIN_COINS = 10;
 const LOSE_COINS = 3;
+
+/** けしピンバトルで最初から使える初期ステッカー名 */
+export function starterStickerName(): string | null {
+  return stickers[0]?.name ?? null;
+}
 
 /** 「1人で遊ぶ」1 回でもらえるコイン。積めた数と同じだけ渡す */
 export function soloRewardFor(count: number): number {

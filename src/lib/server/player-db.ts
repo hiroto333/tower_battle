@@ -1,13 +1,26 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { stamps as allStamps, type Rarity, type Stamp } from "@/lib/assets";
-import { FIRST_COINS, GACHA_COST, odds } from "@/lib/wallet-rules";
+import {
+  stamps as allStamps,
+  stickers as allStickers,
+  type Rarity,
+  type Stamp,
+  type Sticker,
+} from "@/lib/assets";
+import {
+  FIRST_COINS,
+  GACHA_COST,
+  STICKER_GACHA_COST,
+  odds,
+  starterStickerName,
+} from "@/lib/wallet-rules";
 
 export type PlayerSnapshot = {
   name: string;
   coins: number;
   cpuWins: number;
   stamps: Record<string, number>;
+  stickers: Record<string, number>;
   day?: string;
   transferCode: string;
 };
@@ -23,6 +36,11 @@ type PlayerRow = {
 
 type StampRow = {
   stamp_name: string;
+  count: number;
+};
+
+type StickerRow = {
+  sticker_name: string;
   count: number;
 };
 
@@ -109,27 +127,38 @@ export async function issueToken(sb: SupabaseClient, playerId: string): Promise<
 }
 
 export async function loadPlayerSnapshot(sb: SupabaseClient, playerId: string): Promise<PlayerSnapshot | null> {
-  const [{ data: player, error: pErr }, { data: stampRows, error: sErr }] = await Promise.all([
+  const [
+    { data: player, error: pErr },
+    { data: stampRows, error: sErr },
+    { data: stickerRows, error: kErr },
+  ] = await Promise.all([
     sb
       .from("players")
       .select("id, transfer_code, name, coins, cpu_wins, daily_day")
       .eq("id", playerId)
       .maybeSingle(),
     sb.from("player_stamps").select("stamp_name, count").eq("player_id", playerId),
+    sb.from("player_stickers").select("sticker_name, count").eq("player_id", playerId),
   ]);
   if (pErr) throw new Error(pErr.message);
   if (sErr) throw new Error(sErr.message);
+  if (kErr && !isMissingTable(kErr)) throw new Error(kErr.message);
   const row = player as PlayerRow | null;
   if (!row) return null;
   const stampMap: Record<string, number> = {};
   for (const s of (stampRows ?? []) as StampRow[]) {
     if (s.count > 0) stampMap[s.stamp_name] = s.count;
   }
+  const stickerMap: Record<string, number> = {};
+  for (const s of (stickerRows ?? []) as StickerRow[]) {
+    if (s.count > 0) stickerMap[s.sticker_name] = s.count;
+  }
   return {
     name: row.name,
     coins: row.coins,
     cpuWins: row.cpu_wins ?? 0,
     stamps: stampMap,
+    stickers: stickerMap,
     day: row.daily_day ?? undefined,
     transferCode: row.transfer_code,
   };
@@ -140,6 +169,7 @@ export type InitialMigration = {
   coins?: unknown;
   cpuWins?: unknown;
   stamps?: unknown;
+  stickers?: unknown;
   day?: unknown;
 };
 
@@ -204,6 +234,28 @@ export async function createPlayer(
     if (error) throw new Error(error.message);
   }
 
+  const validStickerNames = new Set(allStickers.map((s) => s.name));
+  const migratedStickers: Record<string, number> = {};
+  if (initial?.stickers && typeof initial.stickers === "object" && !Array.isArray(initial.stickers)) {
+    for (const [k, v] of Object.entries(initial.stickers as Record<string, unknown>)) {
+      const n = Number(v);
+      if (validStickerNames.has(k) && Number.isSafeInteger(n) && n > 0 && n <= MAX_MIGRATED_STAMP_COUNT) {
+        migratedStickers[k] = n;
+      }
+    }
+  }
+  const stickerEntries = Object.entries(migratedStickers);
+  if (stickerEntries.length > 0) {
+    const { error } = await sb.from("player_stickers").insert(
+      stickerEntries.map(([sticker_name, count]) => ({
+        player_id: playerRow.id,
+        sticker_name,
+        count,
+      })),
+    );
+    if (error && !isMissingTable(error)) throw new Error(error.message);
+  }
+
   const token = await issueToken(sb, playerRow.id);
   return {
     playerId: playerRow.id,
@@ -213,6 +265,7 @@ export async function createPlayer(
       coins: playerRow.coins,
       cpuWins: playerRow.cpu_wins ?? 0,
       stamps: migratedStamps,
+      stickers: migratedStickers,
       day: playerRow.daily_day ?? undefined,
       transferCode: playerRow.transfer_code,
     },
@@ -265,6 +318,67 @@ export async function pullGachaOnServer(
   return { stamp, isNew: prevCount === 0, snapshot };
 }
 
+export async function pullStickerGachaOnServer(
+  sb: SupabaseClient,
+  playerId: string,
+): Promise<
+  | { status: "ok"; sticker: Sticker; isNew: boolean; snapshot: PlayerSnapshot }
+  | { status: "insufficient" }
+  | { status: "not_ready" }
+> {
+  if (!allStickers.length) return { status: "insufficient" };
+  const current = await loadPlayerSnapshot(sb, playerId);
+  if (!current || current.coins < STICKER_GACHA_COST) return { status: "insufficient" };
+
+  const starter = starterStickerName();
+  const isOwned = (name: string) => name === starter || (current.stickers[name] ?? 0) > 0;
+  const unowned = allStickers.filter((s) => !isOwned(s.name));
+  const pool = unowned.length > 0 && Math.random() < 0.75 ? unowned : allStickers;
+  const sticker = pool[Math.floor(Math.random() * pool.length)];
+
+  // テーブル未作成の場合はコインを引く前に弾く
+  const { error: probeErr } = await sb
+    .from("player_stickers")
+    .select("sticker_name")
+    .eq("player_id", playerId)
+    .limit(1);
+  if (probeErr) {
+    if (isMissingTable(probeErr)) return { status: "not_ready" };
+    throw new Error(probeErr.message);
+  }
+
+  const { data: updated, error: coinErr } = await sb
+    .from("players")
+    .update({ coins: current.coins - STICKER_GACHA_COST, updated_at: new Date().toISOString() })
+    .eq("id", playerId)
+    .gte("coins", STICKER_GACHA_COST)
+    .select("coins")
+    .maybeSingle();
+  if (coinErr) throw new Error(coinErr.message);
+  if (!updated) return { status: "insufficient" };
+
+  const wasOwned = isOwned(sticker.name);
+  const prevCount = current.stickers[sticker.name] ?? (sticker.name === starter ? 1 : 0);
+  const nextCount = prevCount + 1;
+  const { error: stickerErr } = await sb.from("player_stickers").upsert(
+    {
+      player_id: playerId,
+      sticker_name: sticker.name,
+      count: nextCount,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "player_id,sticker_name" },
+  );
+  if (stickerErr) throw new Error(stickerErr.message);
+
+  const snapshot: PlayerSnapshot = {
+    ...current,
+    coins: (updated as { coins: number }).coins,
+    stickers: { ...current.stickers, [sticker.name]: nextCount },
+  };
+  return { status: "ok", sticker, isNew: !wasOwned, snapshot };
+}
+
 export function notConfiguredResponse() {
   return Response.json({ error: "SUPABASE_NOT_CONFIGURED" }, { status: 503 });
 }
@@ -276,6 +390,11 @@ export function unauthorizedResponse() {
 /** ランキング用の列をまだ足していない（supabase/schema.sql を流し直していない）とき */
 export function isMissingColumn(error: { code?: string } | null | undefined): boolean {
   return error?.code === "42703" || error?.code === "PGRST204";
+}
+
+/** 新規テーブルをまだ作っていない（supabase/schema.sql を流し直していない）とき */
+export function isMissingTable(error: { code?: string } | null | undefined): boolean {
+  return error?.code === "42P01" || error?.code === "PGRST205";
 }
 
 export function rankingNotReadyResponse() {

@@ -1,31 +1,53 @@
 import { useSyncExternalStore } from "react";
-import { stamps, type Stamp } from "./assets";
+import { stamps, stickers as allStickers, type Stamp, type Sticker } from "./assets";
 import type { Result } from "./match";
 import {
   DAILY_COINS,
   FIRST_COINS,
   GACHA_COST,
+  STICKER_GACHA_COST,
   odds,
   rewardFor,
   soloRewardFor,
+  starterStickerName,
 } from "./wallet-rules";
 
-export { DAILY_COINS, FIRST_COINS, GACHA_COST, odds, rewardFor, soloRewardFor };
+export {
+  DAILY_COINS,
+  FIRST_COINS,
+  GACHA_COST,
+  STICKER_GACHA_COST,
+  odds,
+  rewardFor,
+  soloRewardFor,
+  starterStickerName,
+};
 
-/** 持っているコイン、最強CPU撃破数、スタンプ名ごとの枚数、最後に毎日のコインをもらった日 */
-export type Wallet = { coins: number; cpuWins: number; stamps: Record<string, number>; day?: string };
+/** 持っているコイン、最強CPU撃破数、スタンプ・ステッカー所持枚数、最後に毎日のコインをもらった日 */
+export type Wallet = {
+  coins: number;
+  cpuWins: number;
+  stamps: Record<string, number>;
+  stickers: Record<string, number>;
+  day?: string;
+};
 export type AccountStatus = "loading" | "synced" | "local";
 export type AccountInfo = { status: AccountStatus; transferCode: string | null };
 
-type PlayerSnapshot = Wallet & { name?: string; transferCode?: string; token?: string };
+type PlayerSnapshot = Omit<Wallet, "stickers"> & {
+  stickers?: Record<string, number>;
+  name?: string;
+  transferCode?: string;
+  token?: string;
+};
 
 const KEY = "itoken-wallet";
 const NAME_KEY = "itoken-name";
 const TOKEN_KEY = "itoken-account-token";
 const CODE_KEY = "itoken-transfer-code";
-const INITIAL: Wallet = { coins: FIRST_COINS, cpuWins: 0, stamps: {} };
+const INITIAL: Wallet = { coins: FIRST_COINS, cpuWins: 0, stamps: {}, stickers: {} };
 /** 保存先を読み終わるまでの仮の値。枚数として表示しない */
-export const LOADING: Wallet = { coins: 0, cpuWins: 0, stamps: {} };
+export const LOADING: Wallet = { coins: 0, cpuWins: 0, stamps: {}, stickers: {} };
 const INITIAL_ACCOUNT: AccountInfo = { status: "loading", transferCode: null };
 
 const listeners = new Set<() => void>();
@@ -60,10 +82,14 @@ function parse(raw: string | null): Wallet {
     const data = JSON.parse(raw ?? "null");
     if (!isCount(data?.coins)) return INITIAL;
     const owned = Object.entries(data.stamps ?? {}).filter((e): e is [string, number] => isCount(e[1]));
+    const ownedStickers = Object.entries(data.stickers ?? {}).filter(
+      (e): e is [string, number] => isCount(e[1]),
+    );
     return {
       coins: data.coins,
       cpuWins: isCount(data.cpuWins) ? data.cpuWins : 0,
       stamps: Object.fromEntries(owned),
+      stickers: Object.fromEntries(ownedStickers),
       day: typeof data.day === "string" ? data.day : undefined,
     };
   } catch {
@@ -91,10 +117,12 @@ function setAccount(next: AccountInfo) {
 }
 
 function applySnapshot(data: PlayerSnapshot) {
+  const prev = read();
   write({
     coins: isCount(data.coins) ? data.coins : FIRST_COINS,
     cpuWins: isCount(data.cpuWins) ? data.cpuWins : 0,
     stamps: data.stamps ?? {},
+    stickers: data.stickers ?? prev.stickers,
     day: typeof data.day === "string" ? data.day : undefined,
   });
   if (typeof data.token === "string" && data.token) {
@@ -150,6 +178,7 @@ export async function initAccount(onNameSync?: (name: string) => void): Promise<
               coins: hasLocalWallet ? localWallet.coins : FIRST_COINS,
               cpuWins: hasLocalWallet ? localWallet.cpuWins : 0,
               stamps: hasLocalWallet ? localWallet.stamps : {},
+              stickers: hasLocalWallet ? localWallet.stickers : {},
               day: hasLocalWallet ? localWallet.day : undefined,
             },
           };
@@ -335,6 +364,48 @@ export async function pullAsync(): Promise<{ stamp: Stamp; isNew: boolean } | nu
   const data = (await res.json()) as { stamp: Stamp; isNew: boolean; snapshot?: PlayerSnapshot };
   if (data.snapshot) applySnapshot(data.snapshot);
   return { stamp: data.stamp, isNew: data.isNew };
+}
+
+/** けしピンバトルでこのステッカーが解放済みか（初期ステッカーは常に解放済み） */
+export function hasSticker(wallet: Wallet, name: string): boolean {
+  if (name === starterStickerName()) return true;
+  return (wallet.stickers[name] ?? 0) > 0;
+}
+
+/** ステッカーガチャを 1 回引く（ローカル用）。未解放を優先的に出しやすくする */
+export function pullSticker(): { sticker: Sticker; isNew: boolean } | null {
+  const wallet = read();
+  if (wallet.coins < STICKER_GACHA_COST || !allStickers.length) return null;
+  const unowned = allStickers.filter((s) => !hasSticker(wallet, s.name));
+  const pool = unowned.length > 0 && Math.random() < 0.75 ? unowned : allStickers;
+  const sticker = pool[Math.floor(Math.random() * pool.length)];
+  const prevOwned = hasSticker(wallet, sticker.name);
+  const count = wallet.stickers[sticker.name] ?? (sticker.name === starterStickerName() ? 1 : 0);
+  write({
+    ...wallet,
+    coins: wallet.coins - STICKER_GACHA_COST,
+    stickers: { ...wallet.stickers, [sticker.name]: count + 1 },
+  });
+  return { sticker, isNew: !prevOwned };
+}
+
+/** サーバー（またはローカル）でステッカーガチャを 1 回引く */
+export async function pullStickerAsync(): Promise<{ sticker: Sticker; isNew: boolean } | null> {
+  const info = await initAccount();
+  if (info.status !== "synced" || !localStorage.getItem(TOKEN_KEY)) {
+    return pullSticker();
+  }
+  const res = await fetch("/api/player/sticker-gacha", {
+    method: "POST",
+    headers: authHeaders(),
+    cache: "no-store",
+  });
+  if (res.status === 409) return null;
+  if (res.status === 503) return pullSticker();
+  if (!res.ok) throw new Error("ガチャの通信に失敗しました");
+  const data = (await res.json()) as { sticker: Sticker; isNew: boolean; snapshot?: PlayerSnapshot };
+  if (data.snapshot) applySnapshot(data.snapshot);
+  return { sticker: data.sticker, isNew: data.isNew };
 }
 
 /** 引き継ぎコードを使って別端末のアカウントに切り替える */

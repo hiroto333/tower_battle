@@ -15,6 +15,12 @@ import { joinChaosLobby, type ChaosLobby, type ChaosStart } from "@/lib/chaos-lo
 import { type CpuMode } from "@/lib/cpu";
 import { CpuBattleEngine, RACE_GOAL_HEIGHT } from "@/lib/cpu-battle";
 import { ItokenGameEngine } from "@/lib/itoken-game";
+import {
+  KeshipinEngine,
+  singleFighter,
+  type KeshiFighter,
+} from "@/lib/keshipin";
+import { loadSavedFighter, saveCustomFighter } from "@/lib/keshipin-craft";
 import { CHAOS_CPU_MEMBER, Match, type MatchEvents } from "@/lib/match";
 import { isStandalone, promptInstall, useInstall } from "@/lib/install";
 import { findOpponent } from "@/lib/matchmaking";
@@ -29,6 +35,7 @@ import {
   earnMatchReward,
   earnSoloReward,
   getCpuWins,
+  hasSticker,
   initAccount,
   isFreshBrowser,
   LOADING,
@@ -41,10 +48,14 @@ import CpuBattle from "./CpuBattle";
 import Gacha from "./Gacha";
 import InstallGuide from "./InstallGuide";
 import ItokenGame from "./ItokenGame";
+import KeshiFusion from "./KeshiFusion";
+import Keshipin from "./Keshipin";
+import KeshipinLobby from "./KeshipinLobby";
 import MultiSplitBattle from "./MultiSplitBattle";
 import Ranking, { type RankingTab } from "./Ranking";
 import { PlayIcon } from "./icons";
 import SoundControl from "./SoundControl";
+import StickerGacha from "./StickerGacha";
 import TitleStage from "./TitleStage";
 import Welcome from "./Welcome";
 
@@ -60,9 +71,13 @@ type Screen =
   | "hachamecha"
   | "hachamecha-tower"
   | "hachamecha-itoken"
+  | "hachamecha-keshipin"
+  | "keshipin-fusion"
+  | "sticker-gacha"
   | "chaos-cpu-setup"
   | "chaos-friend"
   | "itoken-friend"
+  | "keshipin-friend"
   | "friend"
   | "brawl"
   | "race-multi"
@@ -75,7 +90,7 @@ type Screen =
   | "install"
   | "welcome";
 
-type MatchKind = "room" | "race" | "endurance" | "itoken";
+type MatchKind = "room" | "race" | "endurance" | "itoken" | "keshipin";
 
 type ChaosWaiting = {
   code: string;
@@ -100,6 +115,7 @@ type BrawlWaiting = {
 const NAME_KEY = "itoken-name";
 /** ホーム画面から初めて開いたときの引き継ぎの案内を、もう見たか */
 const WELCOME_KEY = "itoken-welcome-done";
+const KESHI_STICKER_KEY = "itoken-keshi-sticker";
 const JOIN_TIMEOUT = 12_000;
 const BRAWL_SETTLE_MS = 2_000;
 
@@ -231,6 +247,53 @@ async function openItokenMatch(
   return game;
 }
 
+/** けしピンバトル（オンライン 1 対 1）の部屋を開く */
+async function openKeshipinMatch(
+  online: boolean,
+  matchId: string,
+  me: Member,
+  peer: Member,
+  fighter: KeshiFighter,
+  signal: AbortSignal,
+) {
+  let game: KeshipinEngine | null = null;
+  let room: Room | null = null;
+  let members: Member[] = [];
+  const early: [string, string, unknown][] = [];
+  let resolveReady: (ok: boolean) => void = () => {};
+  let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const ready = new Promise<boolean>((resolve) => {
+    resolveReady = resolve;
+    timeoutTimer = setTimeout(() => resolve(false), JOIN_TIMEOUT);
+    signal.addEventListener("abort", () => resolve(false), { once: true });
+  });
+
+  room = await joinRoom(online, `keshipin-${matchId}`, me, {
+    onMembers(list) {
+      members = list;
+      game?.onMembers(list);
+      if (list.some((m) => m.id === peer.id)) resolveReady(true);
+    },
+    onMessage(from, type, data) {
+      if (game) return game.receive(from, type, data);
+      early.push([from, type, data]);
+      if (from === peer.id) resolveReady(true);
+    },
+  });
+
+  const ok = await ready;
+  clearTimeout(timeoutTimer);
+  if (!ok || signal.aborted) {
+    room.close();
+    return null;
+  }
+  game = new KeshipinEngine(stickers, me, fighter, onlineMatchEvents, peer, room);
+  game.onMembers(members);
+  for (const m of early) game.receive(...m);
+  return game;
+}
+
 /** 2 分割オンライン戦（急がば回れ / 耐久）の部屋を開く */
 async function openSplitMatch(
   online: boolean,
@@ -351,6 +414,8 @@ export default function Game() {
   const [cpuBattle, setCpuBattle] = useState<CpuBattleEngine | null>(null);
   const [multiSplitBattle, setMultiSplitBattle] = useState<MultiSplitBattleEngine | null>(null);
   const [itokenGame, setItokenGame] = useState<ItokenGameEngine | null>(null);
+  const [keshipinGame, setKeshipinGame] = useState<KeshipinEngine | null>(null);
+  const [keshiFighter, setKeshiFighter] = useState<KeshiFighter>(() => singleFighter(0));
   const [error, setError] = useState("");
   const [screen, setScreen] = useState<Screen>("home");
   const [rankingTab, setRankingTab] = useState<RankingTab>("tower");
@@ -364,6 +429,7 @@ export default function Game() {
       !cpuBattle &&
       !multiSplitBattle &&
       !itokenGame &&
+      !keshipinGame &&
       !waiting &&
       !brawl &&
       !chaosWaiting &&
@@ -379,10 +445,19 @@ export default function Game() {
     // ブラウザにしかない情報なので、最初の表示のあとで反映する
     /* eslint-disable react-hooks/set-state-in-effect */
     setName(localStorage.getItem(NAME_KEY) ?? "");
+    const savedCustom = loadSavedFighter(stickers, () => true);
+    if (savedCustom) {
+      setKeshiFighter(savedCustom);
+    } else {
+      const savedKeshiName = localStorage.getItem(KESHI_STICKER_KEY) ?? "";
+      const savedKeshiIdx = stickers.findIndex((s) => s.name === savedKeshiName);
+      if (savedKeshiIdx >= 0) setKeshiFighter(singleFighter(savedKeshiIdx));
+    }
     const params = new URLSearchParams(location.search);
     const invitedBrawl = params.get("brawl") ?? "";
     const invitedChaos = params.get("chaos") ?? "";
     const invitedItoken = params.get("itoken") ?? "";
+    const invitedKeshipin = params.get("keshipin") ?? "";
     const invitedRace = params.get("race") ?? "";
     const invitedEndurance = params.get("endurance") ?? "";
     const invitedRoom = params.get("room") ?? "";
@@ -395,6 +470,9 @@ export default function Game() {
     } else if (invitedItoken) {
       setCode(invitedItoken);
       setScreen("itoken-friend");
+    } else if (invitedKeshipin) {
+      setCode(invitedKeshipin);
+      setScreen("keshipin-friend");
     } else if (invitedRace) {
       setCode(invitedRace);
       setScreen("race-friend");
@@ -417,6 +495,7 @@ export default function Game() {
         invitedBrawl ||
         invitedChaos ||
         invitedItoken ||
+        invitedKeshipin ||
         invitedRace ||
         invitedEndurance ||
         invitedRoom
@@ -502,6 +581,20 @@ export default function Game() {
           const found = await openItokenMatch(useAbly, matchId, me, peer, signal);
           if (!found) continue;
           setItokenGame(found);
+          setWaiting(null);
+          return;
+        }
+        if (kind === "keshipin") {
+          const found = await openKeshipinMatch(
+            useAbly,
+            matchId,
+            me,
+            peer,
+            getActiveKeshiFighter(),
+            signal,
+          );
+          if (!found) continue;
+          setKeshipinGame(found);
           setWaiting(null);
           return;
         }
@@ -797,6 +890,40 @@ export default function Game() {
     setItokenGame(new ItokenGameEngine(stickers, createId(), me, practice));
   }
 
+  function getActiveKeshiFighter(): KeshiFighter {
+    if (
+      keshiFighter.length > 0 &&
+      keshiFighter.every((p) => stickers[p.sticker] && hasSticker(wallet, stickers[p.sticker].name))
+    ) {
+      return keshiFighter;
+    }
+    return singleFighter(0);
+  }
+
+  function startKeshipinCpu() {
+    const me = requirePlayer();
+    if (!me) {
+      setScreen("home");
+      return;
+    }
+    setKeshipinGame(new KeshipinEngine(stickers, me, getActiveKeshiFighter(), onlineMatchEvents));
+  }
+
+  function selectKeshiSticker(idx: number) {
+    const s = stickers[idx];
+    if (!s || !hasSticker(wallet, s.name)) return;
+    const next = singleFighter(idx);
+    setKeshiFighter(next);
+    saveCustomFighter(next);
+    localStorage.setItem(KESHI_STICKER_KEY, s.name);
+  }
+
+  function saveFusedFighter(fighter: KeshiFighter) {
+    setKeshiFighter(fighter);
+    saveCustomFighter(fighter);
+    setScreen("hachamecha-keshipin");
+  }
+
   function cancel() {
     search.current?.abort();
     lobby.current?.close();
@@ -822,14 +949,19 @@ export default function Game() {
     cpuBattle?.leave();
     multiSplitBattle?.leave();
     itokenGame?.leave();
+    keshipinGame?.close();
     setMatch(null);
     setCpuBattle(null);
     setMultiSplitBattle(null);
     setItokenGame(null);
+    setKeshipinGame(null);
     playTrack("title");
   }
 
-  async function copyInvite(param: "room" | "brawl" | "race" | "endurance" | "chaos" | "itoken", roomCode: string) {
+  async function copyInvite(
+    param: "room" | "brawl" | "race" | "endurance" | "chaos" | "itoken" | "keshipin",
+    roomCode: string,
+  ) {
     const url = `${location.origin}/?${param}=${encodeURIComponent(roomCode)}`;
     try {
       await navigator.clipboard.writeText(url);
@@ -841,6 +973,7 @@ export default function Game() {
 
   const soundButton = <SoundControl />;
 
+  if (keshipinGame) return <Keshipin engine={keshipinGame} onExit={exit} />;
   if (itokenGame) return <ItokenGame game={itokenGame} onExit={exit} soundButton={soundButton} />;
   if (multiSplitBattle)
     return <MultiSplitBattle battle={multiSplitBattle} onExit={exit} soundButton={soundButton} />;
@@ -851,7 +984,9 @@ export default function Game() {
   const isBrawlHost = brawl !== null && brawl.hostId === brawl.me.id;
   const isChaosHost = chaosWaiting !== null && chaosWaiting.hostId === chaosWaiting.me.id;
   return (
-    <main className={`title ${desktop ? "desktop" : "mobile"} ${screen === "gacha" ? "gacha-open" : ""}`}>
+    <main
+      className={`title ${desktop ? "desktop" : "mobile"} ${screen === "gacha" || screen === "sticker-gacha" ? "gacha-open" : ""}`}
+    >
       <TitleStage desktop={desktop} />
       <div className="corner">
         {soundButton}
@@ -874,7 +1009,11 @@ export default function Game() {
       </div>
 
       <div className="menu">
-        {screen !== "gacha" && screen !== "ranking" && (
+        {screen !== "gacha" &&
+          screen !== "sticker-gacha" &&
+          screen !== "hachamecha-keshipin" &&
+          screen !== "keshipin-fusion" &&
+          screen !== "ranking" && (
           <h1>
             <span>いとけん</span>
             <span>タワーバトル</span>
@@ -1037,7 +1176,9 @@ export default function Game() {
                   ? "耐久："
                   : waiting.kind === "itoken"
                     ? "いとけんゲーム："
-                    : ""}
+                    : waiting.kind === "keshipin"
+                      ? "けしピンバトル："
+                      : ""}
               {waiting.code ? `合言葉「${waiting.code}」で待っています` : "対戦相手を探しています"}
             </h2>
             <p>{waiting.code ? "相手が同じ合言葉を入れると始まります。" : "見つかるとすぐに始まります。"}</p>
@@ -1052,6 +1193,14 @@ export default function Game() {
           </section>
         ) : screen === "gacha" ? (
           <Gacha onClose={() => setScreen("home")} />
+        ) : screen === "sticker-gacha" ? (
+          <StickerGacha onClose={() => setScreen("hachamecha-keshipin")} />
+        ) : screen === "keshipin-fusion" ? (
+          <KeshiFusion
+            initial={getActiveKeshiFighter()}
+            onSave={saveFusedFighter}
+            onClose={() => setScreen("hachamecha-keshipin")}
+          />
         ) : screen === "ranking" ? (
           <Ranking
             initialTab={rankingTab}
@@ -1081,6 +1230,10 @@ export default function Game() {
             <button className="choice" onClick={() => setScreen("hachamecha-itoken")}>
               いとけんゲーム
               <small>スイカゲーム風！同じステッカーを合体させて最大進化を目指せ！</small>
+            </button>
+            <button className="choice" onClick={() => setScreen("hachamecha-keshipin")}>
+              けしピンバトル
+              <small>ステッカーを引っ張って回転をかけて相手を机から落とせ！（2本先取）</small>
             </button>
             <button className="plain" onClick={() => setScreen("home")}>
               もどる
@@ -1153,6 +1306,16 @@ export default function Game() {
               もどる
             </button>
           </section>
+        ) : screen === "hachamecha-keshipin" ? (
+          <KeshipinLobby
+            activeFighter={getActiveKeshiFighter()}
+            onSelectSingle={selectKeshiSticker}
+            onOpenFusion={() => setScreen("keshipin-fusion")}
+            onOpenGacha={() => setScreen("sticker-gacha")}
+            onStartCpu={startKeshipinCpu}
+            onStartFriend={() => setScreen("keshipin-friend")}
+            onBack={() => setScreen("hachamecha")}
+          />
         ) : screen === "solo" ? (
           <section className="card">
             <h2>1人で遊ぶ</h2>
@@ -1224,6 +1387,7 @@ export default function Game() {
           screen === "brawl" ||
           screen === "chaos-friend" ||
           screen === "itoken-friend" ||
+          screen === "keshipin-friend" ||
           screen === "race-friend" ||
           screen === "endurance-friend" ? (
           <form
@@ -1234,6 +1398,7 @@ export default function Game() {
               if (screen === "brawl") void enterBrawl(cleanCode);
               else if (screen === "chaos-friend") void enterChaos(cleanCode);
               else if (screen === "itoken-friend") void start(cleanCode, "itoken");
+              else if (screen === "keshipin-friend") void start(cleanCode, "keshipin");
               else if (screen === "race-friend") void start(cleanCode, "race");
               else if (screen === "endurance-friend") void start(cleanCode, "endurance");
               else void start(cleanCode, "room");
@@ -1246,11 +1411,13 @@ export default function Game() {
                   ? "ハチャメチャ・タワーバトル"
                   : screen === "itoken-friend"
                     ? "いとけんゲーム（友達と）"
-                    : screen === "race-friend"
-                      ? "急がば回れ（友達と）"
-                      : screen === "endurance-friend"
-                        ? "耐久モード（友達と）"
-                        : "友達と対戦"}
+                    : screen === "keshipin-friend"
+                      ? "けしピンバトル（友達と）"
+                      : screen === "race-friend"
+                        ? "急がば回れ（友達と）"
+                        : screen === "endurance-friend"
+                          ? "耐久モード（友達と）"
+                          : "友達と対戦"}
             </h2>
             <label>
               なまえ
@@ -1287,7 +1454,9 @@ export default function Game() {
                         ? "hachamecha-tower"
                         : screen === "itoken-friend"
                           ? "hachamecha-itoken"
-                          : "versus",
+                          : screen === "keshipin-friend"
+                            ? "hachamecha-keshipin"
+                            : "versus",
                 )
               }
             >
