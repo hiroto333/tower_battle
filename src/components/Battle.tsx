@@ -56,9 +56,13 @@ export default function Battle({ match, onExit, soundButton }: Props) {
           tower: match.tower,
           aim:
             next.phase === "aim"
-              ? { sticker, pose: [match.aimX, match.spawnY, match.aimAngle] }
+              ? {
+                  sticker,
+                  pose: [match.aimX, match.spawnY, match.aimAngle],
+                  scale: match.currentScale(),
+                }
               : undefined,
-          reach: match.spawnY + radiusOf(stickers[sticker]),
+          reach: match.spawnY + radiusOf(stickers[sticker]) * match.currentScale(),
           inset: desktopRef.current ? INSET.desktop : INSET.mobile,
           confetti: wonAt !== null && !calm ? (now - wonAt) / 1000 : undefined,
         },
@@ -153,6 +157,7 @@ export default function Battle({ match, onExit, soundButton }: Props) {
   useEffect(() => playTrack(over ? "result" : "battle"), [over]);
 
   const solo = match.isSolo();
+  const offline = match.isOffline();
   const brawl = match.isBrawl();
   const peerName = match.peer?.name ?? "";
   const turnText = error
@@ -180,7 +185,7 @@ export default function Battle({ match, onExit, soundButton }: Props) {
       <RotateIcon />
     </button>
   );
-  const stampButton = !solo && stamps.length > 0 && (
+  const stampButton = !offline && stamps.length > 0 && (
     <button
       className="round stamp-button"
       aria-label="スタンプを送る"
@@ -198,7 +203,7 @@ export default function Battle({ match, onExit, soundButton }: Props) {
       title="やめる"
       onClick={() => {
         const message = brawl ? "対戦から抜けますか？" : "対戦をやめますか？ 相手の勝ちになります";
-        if (over || solo || confirm(message)) onExit();
+        if (over || offline || confirm(message)) onExit();
       }}
     >
       <ExitIcon />
@@ -271,6 +276,15 @@ export default function Battle({ match, onExit, soundButton }: Props) {
                 <b>{view.height.toFixed(1)}</b> m
               </span>
             </p>
+            {view.chaosLabels.length > 0 && (
+              <div className="chaos-chips">
+                {view.chaosLabels.map((label) => (
+                  <span key={label} className="chaos-chip">
+                    {label}
+                  </span>
+                ))}
+              </div>
+            )}
           </aside>
           {!over && (
             <p className="turn" role="status">

@@ -1,6 +1,10 @@
 import type { Sticker } from "./assets";
-import { spawnHeight, STEP, Tower, type Pose } from "./physics";
+import { activeChaosLabels, type ChaosRules } from "./chaos";
+import { spawnHeight, STAGE_HALF, STEP, Tower, type Pose } from "./physics";
 import type { Member, Room } from "./room";
+
+export const CHAOS_CPU_ID = "__cpu__";
+export const CHAOS_CPU_MEMBER: Member = { id: CHAOS_CPU_ID, name: "CPU" };
 
 export const TURN_SECONDS = 30;
 const AIM_LIMIT = 4.6;
@@ -48,6 +52,7 @@ export type View = {
   count: number;
   intro: boolean;
   online: boolean;
+  chaosLabels: string[];
   result: Result | null;
   reward: number;
   stamps: { mine: Reaction | null; peer: Reaction | null };
@@ -57,7 +62,7 @@ export type Sound = "rotate" | "drop" | "land" | "win" | "lose" | "stamp" | "gac
 
 type Frame = { s: number; poses: Pose[]; landed: boolean; end?: "settled" | "fell" };
 type Aim = { round: number; turn: number; x: number; y: number; a: number };
-type FrozenPiece = { sticker: number; pose: Pose };
+type FrozenPiece = { sticker: number; pose: Pose; scale: number };
 
 function hash(text: string) {
   let h = 2166136261;
@@ -127,6 +132,12 @@ export class Match {
   private playback = 0;
   private playLanded = false;
   private topY = 0;
+  private cpuTarget: { x: number; steps: number; angle: number } | null = null;
+  private cpuStepsLeft = 0;
+  private cpuRotateDir: 1 | -1 = 1;
+  private cpuRotateTimer = 0;
+  private cpuDropWait = 0;
+  private cpuThinkWait = 0;
 
   constructor(
     private stickers: Sticker[],
@@ -135,9 +146,10 @@ export class Match {
     players: Member[],
     private room: Room | null,
     private events: MatchEvents,
+    readonly chaos: ChaosRules | null = null,
   ) {
     this.players = normalizePlayers(me, players);
-    this.tower = new Tower(stickers);
+    this.tower = new Tower(stickers, null, chaos);
     this.begin();
   }
 
@@ -151,8 +163,30 @@ export class Match {
     return this.players.length <= 1;
   }
 
+  isCpu() {
+    return this.room === null && this.players.some((p) => p.id === CHAOS_CPU_ID);
+  }
+
+  isOffline() {
+    return this.room === null;
+  }
+
   isBrawl() {
     return this.players.length > 2;
+  }
+
+  private isCpuTurn() {
+    return this.isCpu() && this.currentPlayer().id === CHAOS_CPU_ID;
+  }
+
+  private turnSeconds() {
+    return this.chaos?.speedTurn ? 10 : TURN_SECONDS;
+  }
+
+  currentScale() {
+    if (!this.chaos?.chaosSize) return 1;
+    const h = hash(`${this.matchId}/${this.round}/${this.turn}/scale`) % 1000;
+    return Math.round((0.65 + (h / 1000) * 0.9) * 100) / 100;
   }
 
   private activePlayers() {
@@ -179,7 +213,7 @@ export class Match {
   }
 
   private begin() {
-    this.tower = new Tower(this.stickers);
+    this.tower = new Tower(this.stickers, null, this.chaos);
     this.frozenPieces = [];
     this.turn = 0;
     this.placedCount = 0;
@@ -201,7 +235,12 @@ export class Match {
     this.sentAim = "";
     this.frames = [];
     this.topY = this.tower.top();
-    this.spawnY = spawnHeight(this.topY, this.stickers[this.currentSticker()]);
+    this.spawnY = spawnHeight(this.topY, this.stickers[this.currentSticker()], this.currentScale());
+    this.cpuTarget = null;
+    this.cpuStepsLeft = 0;
+    this.cpuRotateTimer = 0;
+    this.cpuDropWait = 0;
+    this.cpuThinkWait = 0.25;
   }
 
   currentSticker() {
@@ -238,7 +277,7 @@ export class Match {
 
   sendStamp(name: string) {
     const now = performance.now();
-    if (this.isSolo() || (this.stamps.mine && now - this.stamps.mine.at < STAMP_COOLDOWN)) return;
+    if (this.isOffline() || (this.stamps.mine && now - this.stamps.mine.at < STAMP_COOLDOWN)) return;
     this.stamps.mine = { name, at: now };
     this.send("stamp", { name });
     this.events.onSound("stamp");
@@ -246,7 +285,7 @@ export class Match {
 
   requestRematch() {
     if (!this.result || this.rematchIds.has(this.me.id)) return;
-    if (this.isSolo()) {
+    if (this.isOffline()) {
       this.round++;
       return this.begin();
     }
@@ -365,8 +404,8 @@ export class Match {
   }
 
   private restoreFrozenTower() {
-    this.tower = new Tower(this.stickers);
-    for (const item of this.frozenPieces) this.tower.add(item.sticker, item.pose);
+    this.tower = new Tower(this.stickers, null, this.chaos);
+    for (const item of this.frozenPieces) this.tower.add(item.sticker, item.pose, item.scale);
     if (this.frozenPieces.length) this.tower.freeze(this.frozenPieces.map((item) => item.pose));
   }
 
@@ -382,7 +421,7 @@ export class Match {
   // ---- 進行 ----
 
   private release({ x, y, a }: Aim) {
-    this.tower.add(this.currentSticker(), [x, y, a]);
+    this.tower.add(this.currentSticker(), [x, y, a], this.currentScale());
     this.phase = "fall";
     this.carry = 0;
     this.playback = -PLAYBACK_DELAY;
@@ -409,6 +448,7 @@ export class Match {
     this.frozenPieces = this.tower.pieces.map((p, i) => ({
       sticker: p.sticker,
       pose: poses[i] ?? [0, 0, 0],
+      scale: p.scale,
     }));
     this.placedCount++;
     this.turn++;
@@ -420,20 +460,95 @@ export class Match {
     const dt = Math.min(0.1, Math.max(0, (now - (this.lastTick || now)) / 1000));
     this.lastTick = now;
     if (this.phase === "over") return;
-    if (!this.isSolo()) this.checkConnection();
+    if (!this.isOffline()) this.checkConnection();
     if ((this.phase as View["phase"]) === "over") return;
 
     if (this.phase === "aim") {
+      if (this.isCpuTurn()) {
+        this.updateCpuAim(dt);
+        return;
+      }
       if (!this.canAct()) return;
-      if (performance.now() - this.turnStart > TURN_SECONDS * 1000) return this.drop();
+      if (performance.now() - this.turnStart > this.turnSeconds() * 1000) return this.drop();
       if (now - this.lastSent > SEND_INTERVAL) {
         this.lastSent = now;
         this.sendAim();
       }
       return;
     }
-    if (this.isMine()) this.simulate(dt, now);
+    if (this.isMine() || this.isCpuTurn()) this.simulate(dt, now);
     else this.replay(dt);
+  }
+
+  private pickChaosCpuMove(): { x: number; steps: number; angle: number } {
+    const sticker = this.currentSticker();
+    const scale = this.currentScale();
+    let best: { x: number; steps: number; angle: number; score: number } | null = null;
+    let fallback: { x: number; steps: number; angle: number; time: number } | null = null;
+
+    for (let steps = 0; steps < 8; steps++) {
+      const angle = -(steps * Math.PI) / 4;
+      for (let i = 0; i < 11; i++) {
+        const x = Math.round((-STAGE_HALF + (STAGE_HALF * 2 * i) / 10) * 100) / 100;
+        const t = new Tower(this.stickers, null, this.chaos);
+        for (const f of this.frozenPieces) t.add(f.sticker, f.pose, f.scale);
+        if (this.frozenPieces.length) t.freeze(this.frozenPieces.map((f) => f.pose));
+        t.add(sticker, [x, this.spawnY, angle], scale);
+        let st: "moving" | "settled" | "fell" = "moving";
+        for (let step = 0; step < 300 && st === "moving"; step++) st = t.step();
+        if (st === "settled") {
+          const score = t.top() * 1.3 + Math.abs(x) * 0.4 - t.simTime * 0.5;
+          if (!best || score > best.score) best = { x, steps, angle, score };
+        } else if (!fallback || t.simTime > fallback.time) {
+          fallback = { x, steps, angle, time: t.simTime };
+        }
+      }
+    }
+    if (best) return { x: best.x, steps: best.steps, angle: best.angle };
+    if (fallback) return { x: fallback.x, steps: fallback.steps, angle: fallback.angle };
+    return { x: 0, steps: 0, angle: 0 };
+  }
+
+  private updateCpuAim(dt: number) {
+    if (performance.now() < this.turnStart) return;
+    if (!this.cpuTarget) {
+      this.cpuThinkWait -= dt;
+      if (this.cpuThinkWait > 0) return;
+      const move = this.pickChaosCpuMove();
+      this.cpuTarget = move;
+      if (move.steps <= 4) {
+        this.cpuStepsLeft = move.steps;
+        this.cpuRotateDir = 1;
+      } else {
+        this.cpuStepsLeft = 8 - move.steps;
+        this.cpuRotateDir = -1;
+      }
+      this.cpuRotateTimer = 0.1;
+      this.cpuDropWait = 0.18;
+    }
+
+    if (this.cpuStepsLeft > 0) {
+      this.cpuRotateTimer -= dt;
+      if (this.cpuRotateTimer <= 0) {
+        this.aimAngle -= (this.cpuRotateDir * Math.PI) / 4;
+        this.cpuStepsLeft--;
+        this.cpuRotateTimer = 0.1;
+        this.events.onSound("rotate");
+      }
+    }
+    const dx = this.cpuTarget.x - this.aimX;
+    const maxMove = 6.5 * dt;
+    if (Math.abs(dx) <= maxMove) this.aimX = this.cpuTarget.x;
+    else this.aimX += Math.sign(dx) * maxMove;
+
+    if (this.cpuStepsLeft === 0 && this.aimX === this.cpuTarget.x) {
+      this.cpuDropWait -= dt;
+      if (this.cpuDropWait <= 0) {
+        this.aimX = this.cpuTarget.x;
+        this.aimAngle = this.cpuTarget.angle;
+        this.release(this.aim());
+      }
+    }
   }
 
   private sentAim = "";
@@ -564,11 +679,14 @@ export class Match {
         me: p.id === this.me.id,
       })),
       sticker: this.stickers[this.currentSticker()].name,
-      seconds: Math.ceil(Math.max(0, Math.min(TURN_SECONDS, TURN_SECONDS - (now - this.turnStart) / 1000))),
+      seconds: Math.ceil(
+        Math.max(0, Math.min(this.turnSeconds(), this.turnSeconds() - (now - this.turnStart) / 1000)),
+      ),
       height: Math.round(this.topY * 10) / 10,
       count: this.placedCount,
       intro: now < this.turnStart && this.turn === 0,
-      online: this.isSolo() || !!this.room?.connected(),
+      online: this.isOffline() || !!this.room?.connected(),
+      chaosLabels: activeChaosLabels(this.chaos),
       result: this.result,
       reward: this.reward,
       stamps: { mine: recent(this.stamps.mine), peer: recent(this.stamps.peer) },
@@ -582,7 +700,7 @@ export class Match {
   }
 
   canRematch() {
-    if (this.isSolo()) return true;
+    if (this.isOffline()) return true;
     return this.result?.reason === "fell" && this.activePlayers().length >= 2;
   }
 }
