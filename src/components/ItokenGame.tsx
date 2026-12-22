@@ -144,6 +144,7 @@ function drawSuikaLane(
 export default function ItokenGame({ game, onExit, soundButton }: Props) {
   const playerCanvasRef = useRef<HTMLCanvasElement>(null);
   const otherCanvasRef = useRef<HTMLCanvasElement>(null);
+  const evoBarRef = useRef<HTMLElement>(null);
   const [view, setView] = useState<ItokenGameView>(() => game.view());
   const desktop = useDesktop();
   const desktopRef = useRef(desktop);
@@ -163,8 +164,11 @@ export default function ItokenGame({ game, onExit, soundButton }: Props) {
       frame = requestAnimationFrame(loop);
       game.update(now);
       const next = game.view();
-      const topInset = desktopRef.current ? 74 : 88;
-      const bottomInset = desktopRef.current ? 58 : 54;
+      const topInset = desktopRef.current ? 96 : 114;
+      const evoRect = evoBarRef.current?.getBoundingClientRect();
+      const pRect = pCanvas.getBoundingClientRect();
+      const measuredBottom = evoRect ? pRect.bottom - evoRect.top + 14 : 0;
+      const bottomInset = Math.max(desktopRef.current ? 78 : 96, measuredBottom);
 
       if (images) {
         const pSize = fitCanvas(pCanvas, pCtx);
@@ -271,8 +275,13 @@ export default function ItokenGame({ game, onExit, soundButton }: Props) {
   const over = view.result !== null;
   useEffect(() => playTrack(over ? "result" : "battle"), [over]);
 
-  const nextSticker = stickers[view.player.nextLevel % stickers.length];
+  const nextStickers = view.player.nextLevels.map((lvl) => stickers[lvl % stickers.length]);
   const goalSticker = stickers[view.maxLevel % stickers.length];
+  const dropRatio =
+    view.player.dropTimeLimit > 0
+      ? Math.max(0, Math.min(1, view.player.dropTimeLeft / view.player.dropTimeLimit))
+      : 1;
+  const hurry = view.player.dropTimeLeft <= 2.5;
 
   return (
     <main className={`battle split-battle itoken-battle ${desktop ? "desktop" : "mobile"}`}>
@@ -282,23 +291,38 @@ export default function ItokenGame({ game, onExit, soundButton }: Props) {
             ref={playerCanvasRef}
             className={`field ${view.player.canDrop ? "can-act" : ""}`}
           />
-          <header className="lane-hud">
-            <span className="lane-name">
-              {game.me.name}
-              {game.me.crown && (
-                <b className="crown-tag">👑{game.me.crown > 1 ? `×${game.me.crown}` : ""}</b>
-              )}
-            </span>
-            <span className="lane-metric">
-              {view.player.score} 点{!view.online && view.bestScore > 0 ? `（BEST ${view.bestScore}）` : ""}
-            </span>
-            {nextSticker && (
-              <span className="next-chip">
-                NEXT
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={nextSticker.src} alt={nextSticker.name} />
+          <header className="lane-hud itoken-hud">
+            <div className="itoken-hud-row">
+              <span className="lane-name">
+                {game.me.name}
+                {game.me.crown && (
+                  <b className="crown-tag">👑{game.me.crown > 1 ? `×${game.me.crown}` : ""}</b>
+                )}
               </span>
-            )}
+              <span className="lane-metric">
+                {view.player.score} 点{!view.online && view.bestScore > 0 ? `（BEST ${view.bestScore}）` : ""}
+              </span>
+              {!over && view.player.status === "playing" && (
+                <span className={`drop-timer ${hurry ? "hurry" : ""}`} aria-label="落下までの残り時間">
+                  <b>{view.player.dropTimeLeft.toFixed(1)}s</b>
+                  <span className="drop-timer-bar">
+                    <i style={{ width: `${Math.round(dropRatio * 100)}%` }} />
+                  </span>
+                </span>
+              )}
+            </div>
+            <div className="next-queue" aria-label="次の 3 手">
+              <span className="next-label">NEXT</span>
+              {nextStickers.map(
+                (st, idx) =>
+                  st && (
+                    <span key={`${idx}-${st.name}`} className={`next-slot ${idx === 0 ? "first" : ""}`}>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={st.src} alt={st.name} title={`${idx + 1}手先: ${st.name}`} />
+                    </span>
+                  ),
+              )}
+            </div>
           </header>
           {!over && view.online && view.player.status === "overflow" && (
             <p className="lane-status">容量オーバー！相手の結果を待っています…</p>
@@ -351,18 +375,27 @@ export default function ItokenGame({ game, onExit, soundButton }: Props) {
         )}
       </div>
 
-      {/* 下部：進化順バー（本来のステッカーのまま小→大で表示） */}
-      <footer className="evo-bar" aria-label="進化の順番">
-        {stickers.slice(0, view.levelCount).map((s, i) => (
-          <span
-            key={s.name}
-            className={`evo-item ${i === view.maxLevel ? "goal" : ""}`}
-            title={`${i + 1}. ${s.name}`}
-          >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={s.src} alt={s.name} />
-          </span>
-        ))}
+      {/* 下部：進化順バー（小 → 大 がひと目で分かるサイズ＆矢印表示） */}
+      <footer ref={evoBarRef} className="evo-bar" aria-label="進化の順番（小から大）">
+        <span className="evo-edge">小</span>
+        {stickers.slice(0, view.levelCount).map((s, i) => {
+          const t = view.levelCount > 1 ? i / (view.levelCount - 1) : 1;
+          const sizePx = Math.round(20 + t * 20);
+          return (
+            <span key={s.name} className="evo-step">
+              {i > 0 && <span className="evo-arrow" aria-hidden="true">›</span>}
+              <span
+                className={`evo-item ${i === view.maxLevel ? "goal" : ""}`}
+                style={{ width: sizePx, height: sizePx }}
+                title={`${i + 1}. ${s.name}`}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={s.src} alt={s.name} />
+              </span>
+            </span>
+          );
+        })}
+        <span className="evo-edge goal">大</span>
       </footer>
 
       {view.intro && !over && (

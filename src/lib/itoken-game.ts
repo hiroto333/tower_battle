@@ -10,9 +10,12 @@ export const BOX_HEIGHT = 8.2;
 export const DEADLINE_Y = 7.15;
 export const DROP_Y = 7.65;
 
-const INTRO_MS = 1600;
+const INTRO_MS = 600;
 const DROP_COOLDOWN = 0.45;
 const OVERFLOW_LIMIT = 1.5;
+const INITIAL_DROP_SECONDS = 10;
+const MIN_DROP_SECONDS = 2;
+const DROP_DECAY_PER_TURN = 0.14;
 const SEND_INTERVAL = 120;
 const LEAVE_GRACE = 10_000;
 const BEST_KEY = "itoken-suika-best";
@@ -34,9 +37,11 @@ export type BallSnapshot = {
 export type ItokenLaneView = {
   score: number;
   currentLevel: number;
-  nextLevel: number;
+  nextLevels: [number, number, number];
   aimX: number;
   canDrop: boolean;
+  dropTimeLeft: number;
+  dropTimeLimit: number;
   overflowRatio: number;
   status: "playing" | "overflow" | "won";
   balls: BallSnapshot[];
@@ -115,6 +120,10 @@ function writeBestScore(score: number) {
   localStorage.setItem(BEST_KEY, String(score));
 }
 
+function dropLimitFor(dropIndex: number): number {
+  return Math.max(MIN_DROP_SECONDS, Math.round((INITIAL_DROP_SECONDS - dropIndex * DROP_DECAY_PER_TURN) * 10) / 10);
+}
+
 class StickerBox {
   readonly world: World;
   readonly pieces: Piece[] = [];
@@ -122,6 +131,8 @@ class StickerBox {
   dropIndex = 0;
   aimX = 0;
   cooldown = 0;
+  dropTimeLimit = INITIAL_DROP_SECONDS;
+  dropTimeLeft = INITIAL_DROP_SECONDS;
   overflowTimer = 0;
   reachedMax = false;
   status: "playing" | "overflow" | "won" = "playing";
@@ -135,6 +146,7 @@ class StickerBox {
     private stopOnMax: boolean,
     private sequence: (index: number) => number,
     private onMerge?: (newLevel: number) => void,
+    private onAutoDrop?: () => void,
   ) {
     this.world = new World({ gravity: { x: 0, y: -15 }, allowSleep: false });
     const walls = this.world.createBody();
@@ -166,8 +178,12 @@ class StickerBox {
     return this.sequence(this.dropIndex);
   }
 
-  get nextLevel() {
-    return this.sequence(this.dropIndex + 1);
+  get nextLevels(): [number, number, number] {
+    return [
+      this.sequence(this.dropIndex + 1),
+      this.sequence(this.dropIndex + 2),
+      this.sequence(this.dropIndex + 3),
+    ];
   }
 
   clampX(x: number, level = this.currentLevel) {
@@ -183,6 +199,8 @@ class StickerBox {
     this.spawn(level, x, DROP_Y, 0);
     this.dropIndex++;
     this.cooldown = DROP_COOLDOWN;
+    this.dropTimeLimit = dropLimitFor(this.dropIndex);
+    this.dropTimeLeft = this.dropTimeLimit;
     this.aimX = this.clampX(this.aimX, this.currentLevel);
     return true;
   }
@@ -213,7 +231,14 @@ class StickerBox {
 
   step() {
     if (this.status !== "playing") return;
-    if (this.cooldown > 0) this.cooldown = Math.max(0, this.cooldown - STEP);
+    if (this.cooldown > 0) {
+      this.cooldown = Math.max(0, this.cooldown - STEP);
+    } else {
+      this.dropTimeLeft = Math.max(0, this.dropTimeLeft - STEP);
+      if (this.dropTimeLeft <= 0) {
+        if (this.drop()) this.onAutoDrop?.();
+      }
+    }
     this.world.step(STEP, 10, 8);
 
     const merges = this.pendingMerges;
@@ -304,9 +329,11 @@ export class ItokenGameEngine {
   private remoteState: ItokenLaneView = {
     score: 0,
     currentLevel: 0,
-    nextLevel: 0,
+    nextLevels: [0, 0, 0],
     aimX: 0,
     canDrop: false,
+    dropTimeLeft: INITIAL_DROP_SECONDS,
+    dropTimeLimit: INITIAL_DROP_SECONDS,
     overflowRatio: 0,
     status: "playing",
     balls: [],
@@ -363,15 +390,21 @@ export class ItokenGameEngine {
         }
         this.events.onSound(newLevel >= this.levelCount - 1 ? "win" : "gacha");
       },
+      () => {
+        this.events.onSound("drop");
+        this.sendState();
+      },
     );
 
     if (this.isOnlineMatch()) {
       this.remoteState = {
         score: 0,
         currentLevel: this.sequence(0),
-        nextLevel: this.sequence(1),
+        nextLevels: [this.sequence(1), this.sequence(2), this.sequence(3)],
         aimX: 0,
         canDrop: false,
+        dropTimeLeft: INITIAL_DROP_SECONDS,
+        dropTimeLimit: INITIAL_DROP_SECONDS,
         overflowRatio: 0,
         status: "playing",
         balls: [],
@@ -431,7 +464,7 @@ export class ItokenGameEngine {
       round: this.round,
       score: this.playerBox.score,
       currentLevel: this.playerBox.currentLevel,
-      nextLevel: this.playerBox.nextLevel,
+      nextLevel: this.playerBox.nextLevels[0],
       aimX: Math.round(this.playerBox.aimX * 100) / 100,
       overflowRatio: Math.min(1, this.playerBox.overflowTimer / OVERFLOW_LIMIT),
       status: this.playerBox.status,
@@ -466,9 +499,15 @@ export class ItokenGameEngine {
       this.remoteState = {
         score: typeof d.score === "number" ? d.score : this.remoteState.score,
         currentLevel: typeof d.currentLevel === "number" ? d.currentLevel : this.remoteState.currentLevel,
-        nextLevel: typeof d.nextLevel === "number" ? d.nextLevel : this.remoteState.nextLevel,
+        nextLevels: [
+          typeof d.nextLevel === "number" ? d.nextLevel : this.remoteState.nextLevels[0],
+          0,
+          0,
+        ],
         aimX: typeof d.aimX === "number" ? d.aimX : this.remoteState.aimX,
         canDrop: false,
+        dropTimeLeft: INITIAL_DROP_SECONDS,
+        dropTimeLimit: INITIAL_DROP_SECONDS,
         overflowRatio: typeof d.overflowRatio === "number" ? d.overflowRatio : 0,
         status: d.status === "won" || d.status === "overflow" ? d.status : "playing",
         balls: Array.isArray(d.balls) ? d.balls : this.remoteState.balls,
@@ -647,13 +686,15 @@ export class ItokenGameEngine {
       player: {
         score: this.playerBox.score,
         currentLevel: this.playerBox.currentLevel,
-        nextLevel: this.playerBox.nextLevel,
+        nextLevels: this.playerBox.nextLevels,
         aimX: this.playerBox.aimX,
         canDrop:
           !this.result &&
           now >= this.startAt &&
           this.playerBox.status === "playing" &&
           this.playerBox.cooldown <= 0,
+        dropTimeLeft: Math.round(this.playerBox.dropTimeLeft * 10) / 10,
+        dropTimeLimit: this.playerBox.dropTimeLimit,
         overflowRatio: Math.min(1, this.playerBox.overflowTimer / OVERFLOW_LIMIT),
         status: this.playerBox.status,
         balls: this.playerBox.snapshot(),
