@@ -6,7 +6,7 @@ import { createRandomStage, spawnHeight, STEP, Tower, type Pose, type StageShape
 import type { Member, Room } from "./room";
 
 const AIM_LIMIT = 4.6;
-const INTRO_MS = 2000;
+const INTRO_MS = 600;
 const SEND_INTERVAL = 180;
 const LEAVE_GRACE = 10_000;
 

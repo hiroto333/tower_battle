@@ -6,7 +6,7 @@ import type { Member, Room } from "./room";
 
 export const RACE_GOAL_HEIGHT = 10;
 const AIM_LIMIT = 4.6;
-const INTRO_MS = 1800;
+const INTRO_MS = 600;
 const SEND_INTERVAL = 90;
 const LEAVE_GRACE = 10_000;
 

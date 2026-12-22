@@ -19,7 +19,7 @@ import { CHAOS_CPU_MEMBER, Match, type MatchEvents } from "@/lib/match";
 import { isStandalone, promptInstall, useInstall } from "@/lib/install";
 import { findOpponent } from "@/lib/matchmaking";
 import { MultiSplitBattleEngine } from "@/lib/multi-split-battle";
-import { fetchRanking, recordSolo } from "@/lib/records";
+import { fetchItokenRanking, fetchRanking, recordSolo } from "@/lib/records";
 import { createId, isOnline, joinRoom, type Member, type Room } from "@/lib/room";
 import { initSound, playSound, playTrack } from "@/lib/sound";
 import { useAutoUpdate } from "@/lib/update";
@@ -42,7 +42,7 @@ import Gacha from "./Gacha";
 import InstallGuide from "./InstallGuide";
 import ItokenGame from "./ItokenGame";
 import MultiSplitBattle from "./MultiSplitBattle";
-import Ranking from "./Ranking";
+import Ranking, { type RankingTab } from "./Ranking";
 import { PlayIcon } from "./icons";
 import SoundControl from "./SoundControl";
 import TitleStage from "./TitleStage";
@@ -353,6 +353,7 @@ export default function Game() {
   const [itokenGame, setItokenGame] = useState<ItokenGameEngine | null>(null);
   const [error, setError] = useState("");
   const [screen, setScreen] = useState<Screen>("home");
+  const [rankingTab, setRankingTab] = useState<RankingTab>("tower");
   const wallet = useWallet();
   const [bonus, setBonus] = useState(0);
   const desktop = useDesktop();
@@ -653,6 +654,7 @@ export default function Game() {
   function afterTransfer(nextName: string) {
     setName(nextName);
     void fetchRanking();
+    void fetchItokenRanking();
   }
 
   function playSolo() {
@@ -1051,7 +1053,12 @@ export default function Game() {
         ) : screen === "gacha" ? (
           <Gacha onClose={() => setScreen("home")} />
         ) : screen === "ranking" ? (
-          <Ranking onClose={() => setScreen("home")} onPlay={playSolo} />
+          <Ranking
+            initialTab={rankingTab}
+            onClose={() => setScreen("home")}
+            onPlayTower={playSolo}
+            onPlayItoken={startItokenSolo}
+          />
         ) : screen === "install" && install.platform ? (
           <InstallGuide platform={install.platform} onClose={() => setScreen("home")} />
         ) : screen === "account" ? (
@@ -1132,6 +1139,15 @@ export default function Game() {
             <button className="choice" onClick={() => setScreen("itoken-friend")}>
               友達と対戦（合言葉）
               <small>最大ステッカー先取！オーバー時はスコア勝負</small>
+            </button>
+            <button
+              className="small"
+              onClick={() => {
+                setRankingTab("itoken");
+                setScreen("ranking");
+              }}
+            >
+              いとけんゲームランキングを見る
             </button>
             <button className="plain" onClick={() => setScreen("hachamecha")}>
               もどる
@@ -1321,7 +1337,13 @@ export default function Game() {
               <button className="small" onClick={() => setScreen("gacha")}>
                 スタンプガチャ
               </button>
-              <button className="small" onClick={() => setScreen("ranking")}>
+              <button
+                className="small"
+                onClick={() => {
+                  setRankingTab("tower");
+                  setScreen("ranking");
+                }}
+              >
                 ランキング
               </button>
             </div>
