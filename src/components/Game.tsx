@@ -10,9 +10,12 @@ import {
   type BrawlMode,
   type BrawlStart,
 } from "@/lib/brawl";
+import { CHAOS_RULES, defaultChaosRules, type ChaosRules } from "@/lib/chaos";
+import { joinChaosLobby, type ChaosLobby, type ChaosStart } from "@/lib/chaos-lobby";
 import { type CpuMode } from "@/lib/cpu";
 import { CpuBattleEngine, RACE_GOAL_HEIGHT } from "@/lib/cpu-battle";
-import { Match, type MatchEvents } from "@/lib/match";
+import { ItokenGameEngine } from "@/lib/itoken-game";
+import { CHAOS_CPU_MEMBER, Match, type MatchEvents } from "@/lib/match";
 import { isStandalone, promptInstall, useInstall } from "@/lib/install";
 import { findOpponent } from "@/lib/matchmaking";
 import { MultiSplitBattleEngine } from "@/lib/multi-split-battle";
@@ -37,6 +40,7 @@ import Battle from "./Battle";
 import CpuBattle from "./CpuBattle";
 import Gacha from "./Gacha";
 import InstallGuide from "./InstallGuide";
+import ItokenGame from "./ItokenGame";
 import MultiSplitBattle from "./MultiSplitBattle";
 import Ranking from "./Ranking";
 import { PlayIcon } from "./icons";
@@ -53,6 +57,12 @@ type Screen =
   | "home"
   | "solo"
   | "versus"
+  | "hachamecha"
+  | "hachamecha-tower"
+  | "hachamecha-itoken"
+  | "chaos-cpu-setup"
+  | "chaos-friend"
+  | "itoken-friend"
   | "friend"
   | "brawl"
   | "race-multi"
@@ -65,7 +75,17 @@ type Screen =
   | "install"
   | "welcome";
 
-type MatchKind = "room" | "race" | "endurance";
+type MatchKind = "room" | "race" | "endurance" | "itoken";
+
+type ChaosWaiting = {
+  code: string;
+  me: Member;
+  members: Member[];
+  hostId: string;
+  rules: ChaosRules;
+  online: boolean;
+  starting: boolean;
+};
 
 type BrawlWaiting = {
   code: string;
@@ -110,6 +130,7 @@ async function openMatch(
   me: Member,
   players: Member[],
   signal: AbortSignal,
+  chaos: ChaosRules | null = null,
 ) {
   let match: Match | null = null;
   let room: Room | null = null;
@@ -158,10 +179,56 @@ async function openMatch(
     room.close();
     return null;
   }
-  match = new Match(stickers, matchId, me, players, room, onlineMatchEvents);
+  match = new Match(stickers, matchId, me, players, room, onlineMatchEvents, chaos);
   match.onMembers(members);
   for (const m of early) match.receive(...m);
   return match;
+}
+
+/** いとけんゲーム（オンライン 1 対 1）の部屋を開く */
+async function openItokenMatch(
+  online: boolean,
+  matchId: string,
+  me: Member,
+  peer: Member,
+  signal: AbortSignal,
+) {
+  let game: ItokenGameEngine | null = null;
+  let room: Room | null = null;
+  let members: Member[] = [];
+  const early: [string, string, unknown][] = [];
+  let resolveReady: (ok: boolean) => void = () => {};
+  let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const ready = new Promise<boolean>((resolve) => {
+    resolveReady = resolve;
+    timeoutTimer = setTimeout(() => resolve(false), JOIN_TIMEOUT);
+    signal.addEventListener("abort", () => resolve(false), { once: true });
+  });
+
+  room = await joinRoom(online, `itoken-${matchId}`, me, {
+    onMembers(list) {
+      members = list;
+      game?.onMembers(list);
+      if (list.some((m) => m.id === peer.id)) resolveReady(true);
+    },
+    onMessage(from, type, data) {
+      if (game) return game.receive(from, type, data);
+      early.push([from, type, data]);
+      if (from === peer.id) resolveReady(true);
+    },
+  });
+
+  const ok = await ready;
+  clearTimeout(timeoutTimer);
+  if (!ok || signal.aborted) {
+    room.close();
+    return null;
+  }
+  game = new ItokenGameEngine(stickers, matchId, me, onlineMatchEvents, peer, room);
+  game.onMembers(members);
+  for (const m of early) game.receive(...m);
+  return game;
 }
 
 /** 2 分割オンライン戦（急がば回れ / 耐久）の部屋を開く */
@@ -278,9 +345,12 @@ export default function Game() {
   const [online, setOnline] = useState<boolean | null>(null);
   const [waiting, setWaiting] = useState<{ code: string | null; kind: MatchKind } | null>(null);
   const [brawl, setBrawl] = useState<BrawlWaiting | null>(null);
+  const [chaosWaiting, setChaosWaiting] = useState<ChaosWaiting | null>(null);
+  const [cpuChaosRules, setCpuChaosRules] = useState<ChaosRules>(() => defaultChaosRules());
   const [match, setMatch] = useState<Match | null>(null);
   const [cpuBattle, setCpuBattle] = useState<CpuBattleEngine | null>(null);
   const [multiSplitBattle, setMultiSplitBattle] = useState<MultiSplitBattleEngine | null>(null);
+  const [itokenGame, setItokenGame] = useState<ItokenGameEngine | null>(null);
   const [error, setError] = useState("");
   const [screen, setScreen] = useState<Screen>("home");
   const wallet = useWallet();
@@ -288,10 +358,20 @@ export default function Game() {
   const desktop = useDesktop();
   const install = useInstall();
   // 新しい版が出ていたら、タイトル画面で何もしていないときに読み込み直す
-  useAutoUpdate(!match && !cpuBattle && !multiSplitBattle && !waiting && !brawl && screen === "home");
+  useAutoUpdate(
+    !match &&
+      !cpuBattle &&
+      !multiSplitBattle &&
+      !itokenGame &&
+      !waiting &&
+      !brawl &&
+      !chaosWaiting &&
+      screen === "home",
+  );
   const [copied, setCopied] = useState(false);
   const search = useRef<AbortController | null>(null);
   const lobby = useRef<BrawlLobby | null>(null);
+  const chaosLobby = useRef<ChaosLobby | null>(null);
 
   useEffect(() => {
     const stop = initSound();
@@ -300,12 +380,20 @@ export default function Game() {
     setName(localStorage.getItem(NAME_KEY) ?? "");
     const params = new URLSearchParams(location.search);
     const invitedBrawl = params.get("brawl") ?? "";
+    const invitedChaos = params.get("chaos") ?? "";
+    const invitedItoken = params.get("itoken") ?? "";
     const invitedRace = params.get("race") ?? "";
     const invitedEndurance = params.get("endurance") ?? "";
     const invitedRoom = params.get("room") ?? "";
     if (invitedBrawl) {
       setCode(invitedBrawl);
       setScreen("brawl");
+    } else if (invitedChaos) {
+      setCode(invitedChaos);
+      setScreen("chaos-friend");
+    } else if (invitedItoken) {
+      setCode(invitedItoken);
+      setScreen("itoken-friend");
     } else if (invitedRace) {
       setCode(invitedRace);
       setScreen("race-friend");
@@ -323,7 +411,15 @@ export default function Game() {
     void initAccount((syncedName) => setName(syncedName)).then((info) => {
       // ホーム画面のアイコンから初めて開いたら、ブラウザのデータを引き継げることを伝える
       if (!fresh || !isStandalone() || info.status !== "synced") return;
-      if (localStorage.getItem(WELCOME_KEY) || invitedBrawl || invitedRace || invitedEndurance || invitedRoom)
+      if (
+        localStorage.getItem(WELCOME_KEY) ||
+        invitedBrawl ||
+        invitedChaos ||
+        invitedItoken ||
+        invitedRace ||
+        invitedEndurance ||
+        invitedRoom
+      )
         return;
       setScreen((s) => (s === "home" ? "welcome" : s));
     });
@@ -331,6 +427,7 @@ export default function Game() {
       stop();
       search.current?.abort();
       lobby.current?.close();
+      chaosLobby.current?.close();
     };
   }, []);
 
@@ -397,6 +494,13 @@ export default function Game() {
           const found = await openMatch(useAbly, matchId, me, [me, peer], signal);
           if (!found) continue;
           setMatch(found);
+          setWaiting(null);
+          return;
+        }
+        if (kind === "itoken") {
+          const found = await openItokenMatch(useAbly, matchId, me, peer, signal);
+          if (!found) continue;
+          setItokenGame(found);
           setWaiting(null);
           return;
         }
@@ -560,12 +664,146 @@ export default function Game() {
     setMatch(new Match(stickers, createId(), me, [], null, practice));
   }
 
+  async function launchChaosMatch(
+    useAbly: boolean,
+    me: Member,
+    payload: ChaosStart,
+    signal: AbortSignal,
+  ) {
+    chaosLobby.current?.close();
+    chaosLobby.current = null;
+    setChaosWaiting((prev) => (prev ? { ...prev, starting: true } : prev));
+    try {
+      const found = await openMatch(useAbly, payload.matchId, me, payload.players, signal, payload.rules);
+      if (signal.aborted) return;
+      if (!found) {
+        setChaosWaiting(null);
+        setError("対戦部屋に入れませんでした。もう一度試してください");
+        return;
+      }
+      setMatch(found);
+      setChaosWaiting(null);
+    } catch (e) {
+      if (signal.aborted) return;
+      console.error(e);
+      setChaosWaiting(null);
+      setError("通信サーバーに接続できませんでした。少し待ってからもう一度試してください");
+    }
+  }
+
+  async function enterChaos(roomCode: string) {
+    const me = requirePlayer();
+    if (!me) return;
+    search.current?.abort();
+    lobby.current?.close();
+    lobby.current = null;
+    chaosLobby.current?.close();
+    chaosLobby.current = null;
+    const controller = new AbortController();
+    search.current = controller;
+    const { signal } = controller;
+    setError("");
+    setCopied(false);
+    setChaosWaiting({
+      code: roomCode,
+      me,
+      members: [me],
+      hostId: me.id,
+      rules: defaultChaosRules(),
+      online: false,
+      starting: false,
+    });
+    try {
+      const useAbly = await isOnline();
+      if (signal.aborted) return;
+      setOnline(useAbly);
+      setChaosWaiting((prev) => (prev ? { ...prev, online: useAbly } : prev));
+
+      const joined = await joinChaosLobby(useAbly, roomCode, me, {
+        onMembers(members, hostId, full) {
+          if (signal.aborted) return;
+          if (full) {
+            controller.abort();
+            chaosLobby.current?.close();
+            chaosLobby.current = null;
+            setChaosWaiting(null);
+            setError("この部屋はすでに 2 人揃っています");
+            return;
+          }
+          setChaosWaiting((prev) => (prev ? { ...prev, members, hostId } : prev));
+        },
+        onRules(rules) {
+          if (signal.aborted) return;
+          setChaosWaiting((prev) => (prev ? { ...prev, rules } : prev));
+        },
+        onStart(payload) {
+          if (signal.aborted) return;
+          void launchChaosMatch(useAbly, me, payload, signal);
+        },
+      });
+      if (signal.aborted) {
+        joined.close();
+        return;
+      }
+      chaosLobby.current = joined;
+    } catch (e) {
+      if (signal.aborted) return;
+      console.error(e);
+      controller.abort();
+      setChaosWaiting(null);
+      setError("通信サーバーに接続できませんでした。少し待ってからもう一度試してください");
+    }
+  }
+
+  async function startChaosRoomMatch() {
+    if (!chaosWaiting || !chaosLobby.current || chaosWaiting.starting) return;
+    const controller = search.current;
+    if (!controller || controller.signal.aborted) return;
+    setChaosWaiting((prev) => (prev ? { ...prev, starting: true } : prev));
+    try {
+      const payload = await chaosLobby.current.start();
+      if (!payload) {
+        setChaosWaiting((prev) => (prev ? { ...prev, starting: false } : prev));
+        return;
+      }
+      await launchChaosMatch(chaosWaiting.online, chaosWaiting.me, payload, controller.signal);
+    } catch (e) {
+      if (controller.signal.aborted) return;
+      console.error(e);
+      setChaosWaiting(null);
+      setError("対戦を開始できませんでした。もう一度試してください");
+    }
+  }
+
+  function startChaosCpu() {
+    const me = requirePlayer();
+    if (!me) {
+      setScreen("home");
+      return;
+    }
+    setMatch(
+      new Match(stickers, createId(), me, [me, CHAOS_CPU_MEMBER], null, onlineMatchEvents, cpuChaosRules),
+    );
+  }
+
+  function startItokenSolo() {
+    const me = requirePlayer();
+    if (!me) {
+      setScreen("home");
+      return;
+    }
+    setItokenGame(new ItokenGameEngine(stickers, createId(), me, practice));
+  }
+
   function cancel() {
     search.current?.abort();
     lobby.current?.close();
     lobby.current = null;
+    chaosLobby.current?.close();
+    chaosLobby.current = null;
     setWaiting(null);
     setBrawl(null);
+    setChaosWaiting(null);
   }
 
   function startCpu(mode: CpuMode) {
@@ -581,13 +819,15 @@ export default function Game() {
     match?.leave();
     cpuBattle?.leave();
     multiSplitBattle?.leave();
+    itokenGame?.leave();
     setMatch(null);
     setCpuBattle(null);
     setMultiSplitBattle(null);
+    setItokenGame(null);
     playTrack("title");
   }
 
-  async function copyInvite(param: "room" | "brawl" | "race" | "endurance", roomCode: string) {
+  async function copyInvite(param: "room" | "brawl" | "race" | "endurance" | "chaos" | "itoken", roomCode: string) {
     const url = `${location.origin}/?${param}=${encodeURIComponent(roomCode)}`;
     try {
       await navigator.clipboard.writeText(url);
@@ -599,6 +839,7 @@ export default function Game() {
 
   const soundButton = <SoundControl />;
 
+  if (itokenGame) return <ItokenGame game={itokenGame} onExit={exit} soundButton={soundButton} />;
   if (multiSplitBattle)
     return <MultiSplitBattle battle={multiSplitBattle} onExit={exit} soundButton={soundButton} />;
   if (cpuBattle) return <CpuBattle battle={cpuBattle} onExit={exit} soundButton={soundButton} />;
@@ -606,6 +847,7 @@ export default function Game() {
 
   const cleanCode = code.normalize("NFKC").trim().slice(0, 20);
   const isBrawlHost = brawl !== null && brawl.hostId === brawl.me.id;
+  const isChaosHost = chaosWaiting !== null && chaosWaiting.hostId === chaosWaiting.me.id;
   return (
     <main className={`title ${desktop ? "desktop" : "mobile"} ${screen === "gacha" ? "gacha-open" : ""}`}>
       <TitleStage desktop={desktop} />
@@ -637,7 +879,75 @@ export default function Game() {
           </h1>
         )}
 
-        {brawl ? (
+        {chaosWaiting ? (
+          <section className="card chaos-lobby" aria-live="polite">
+            <div className="brawl-head">
+              <h2>ハチャメチャ「{chaosWaiting.code}」</h2>
+              <span className="brawl-count">{chaosWaiting.members.length} / 2 人</span>
+            </div>
+            <ul className="brawl-roster">
+              {chaosWaiting.members.map((m) => (
+                <li key={m.id} className={m.id === chaosWaiting.me.id ? "me" : ""}>
+                  <span>{m.name}</span>
+                  {m.id === chaosWaiting.hostId && <b className="badge host">ホスト</b>}
+                  {m.id === chaosWaiting.me.id && <b className="badge">あなた</b>}
+                </li>
+              ))}
+            </ul>
+            {chaosWaiting.members.length < 2 ? (
+              <>
+                <p className="hint">相手が同じ合言葉で入ると特殊ルールを選んで始められます。</p>
+                <button className="small" onClick={() => copyInvite("chaos", chaosWaiting.code)}>
+                  {copied ? "コピーしました" : "招待リンクをコピー"}
+                </button>
+              </>
+            ) : (
+              <>
+                <div className="chaos-toggle-list">
+                  <p className="hint">
+                    {isChaosHost ? "特殊ルールをオン／オフして開始！" : "ホストが特殊ルールを選んでいます…"}
+                  </p>
+                  {CHAOS_RULES.map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      className={`chaos-toggle ${chaosWaiting.rules[r.id] ? "on" : ""}`}
+                      disabled={!isChaosHost || chaosWaiting.starting}
+                      onClick={() =>
+                        chaosLobby.current?.setRules({
+                          ...chaosWaiting.rules,
+                          [r.id]: !chaosWaiting.rules[r.id],
+                        })
+                      }
+                    >
+                      <span>
+                        <b>{r.label}</b>
+                        <small>{r.desc}</small>
+                      </span>
+                      <i className="toggle-pill">{chaosWaiting.rules[r.id] ? "ON" : "OFF"}</i>
+                    </button>
+                  ))}
+                </div>
+                {isChaosHost ? (
+                  <button
+                    className="big brawl-start"
+                    disabled={chaosWaiting.starting}
+                    onClick={startChaosRoomMatch}
+                  >
+                    {chaosWaiting.starting ? "準備しています…" : "対戦を始める"}
+                  </button>
+                ) : (
+                  <p className="hint">
+                    {chaosWaiting.starting ? "対戦を始めています…" : "ホストの開始を待っています…"}
+                  </p>
+                )}
+              </>
+            )}
+            <button className="plain" onClick={cancel}>
+              やめる
+            </button>
+          </section>
+        ) : brawl ? (
           <section className="card brawl-lobby" aria-live="polite">
             <div className="brawl-head">
               <h2>合言葉「{brawl.code}」</h2>
@@ -723,7 +1033,9 @@ export default function Game() {
                 ? "急がば回れ："
                 : waiting.kind === "endurance"
                   ? "耐久："
-                  : ""}
+                  : waiting.kind === "itoken"
+                    ? "いとけんゲーム："
+                    : ""}
               {waiting.code ? `合言葉「${waiting.code}」で待っています` : "対戦相手を探しています"}
             </h2>
             <p>{waiting.code ? "相手が同じ合言葉を入れると始まります。" : "見つかるとすぐに始まります。"}</p>
@@ -752,6 +1064,79 @@ export default function Game() {
               setScreen("home");
             }}
           />
+        ) : screen === "hachamecha" ? (
+          <section className="card">
+            <h2>ハチャメチャモード</h2>
+            <button className="choice" onClick={() => setScreen("hachamecha-tower")}>
+              いとけんタワーバトル（特殊ルール）
+              <small>重力・氷の床・スーパーボール・地震など特殊ルールを自由にオン／オフ！</small>
+            </button>
+            <button className="choice" onClick={() => setScreen("hachamecha-itoken")}>
+              いとけんゲーム
+              <small>スイカゲーム風！同じステッカーを合体させて最大進化を目指せ！</small>
+            </button>
+            <button className="plain" onClick={() => setScreen("home")}>
+              もどる
+            </button>
+          </section>
+        ) : screen === "hachamecha-tower" ? (
+          <section className="card">
+            <h2>ハチャメチャ・タワーバトル</h2>
+            <button className="choice" onClick={() => setScreen("chaos-friend")}>
+              友達と対戦（合言葉）
+              <small>2 人揃ってから特殊ルールをオン／オフしてスタート</small>
+            </button>
+            <button className="choice" onClick={() => setScreen("chaos-cpu-setup")}>
+              CPU と対戦
+              <small>特殊ルールを自由に組み合わせて CPU に挑む</small>
+            </button>
+            <button className="plain" onClick={() => setScreen("hachamecha")}>
+              もどる
+            </button>
+          </section>
+        ) : screen === "chaos-cpu-setup" ? (
+          <section className="card chaos-lobby">
+            <h2>特殊ルールを選ぶ（CPU戦）</h2>
+            <div className="chaos-toggle-list">
+              {CHAOS_RULES.map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  className={`chaos-toggle ${cpuChaosRules[r.id] ? "on" : ""}`}
+                  onClick={() =>
+                    setCpuChaosRules((prev) => ({ ...prev, [r.id]: !prev[r.id] }))
+                  }
+                >
+                  <span>
+                    <b>{r.label}</b>
+                    <small>{r.desc}</small>
+                  </span>
+                  <i className="toggle-pill">{cpuChaosRules[r.id] ? "ON" : "OFF"}</i>
+                </button>
+              ))}
+            </div>
+            <button className="big brawl-start" onClick={startChaosCpu}>
+              対戦を始める
+            </button>
+            <button className="plain" onClick={() => setScreen("hachamecha-tower")}>
+              もどる
+            </button>
+          </section>
+        ) : screen === "hachamecha-itoken" ? (
+          <section className="card">
+            <h2>いとけんゲーム</h2>
+            <button className="choice" onClick={startItokenSolo}>
+              1 人で遊ぶ（ハイスコア挑戦）
+              <small>同じステッカーを合体させて最高スコアを目指せ！</small>
+            </button>
+            <button className="choice" onClick={() => setScreen("itoken-friend")}>
+              友達と対戦（合言葉）
+              <small>最大ステッカー先取！オーバー時はスコア勝負</small>
+            </button>
+            <button className="plain" onClick={() => setScreen("hachamecha")}>
+              もどる
+            </button>
+          </section>
         ) : screen === "solo" ? (
           <section className="card">
             <h2>1人で遊ぶ</h2>
@@ -821,6 +1206,8 @@ export default function Game() {
           </section>
         ) : screen === "friend" ||
           screen === "brawl" ||
+          screen === "chaos-friend" ||
+          screen === "itoken-friend" ||
           screen === "race-friend" ||
           screen === "endurance-friend" ? (
           <form
@@ -829,6 +1216,8 @@ export default function Game() {
               e.preventDefault();
               if (!cleanCode) return;
               if (screen === "brawl") void enterBrawl(cleanCode);
+              else if (screen === "chaos-friend") void enterChaos(cleanCode);
+              else if (screen === "itoken-friend") void start(cleanCode, "itoken");
               else if (screen === "race-friend") void start(cleanCode, "race");
               else if (screen === "endurance-friend") void start(cleanCode, "endurance");
               else void start(cleanCode, "room");
@@ -837,11 +1226,15 @@ export default function Game() {
             <h2>
               {screen === "brawl"
                 ? `みんなで乱戦（最大 ${MAX_BRAWL_PLAYERS} 人）`
-                : screen === "race-friend"
-                  ? "急がば回れ（友達と）"
-                  : screen === "endurance-friend"
-                    ? "耐久モード（友達と）"
-                    : "友達と対戦"}
+                : screen === "chaos-friend"
+                  ? "ハチャメチャ・タワーバトル"
+                  : screen === "itoken-friend"
+                    ? "いとけんゲーム（友達と）"
+                    : screen === "race-friend"
+                      ? "急がば回れ（友達と）"
+                      : screen === "endurance-friend"
+                        ? "耐久モード（友達と）"
+                        : "友達と対戦"}
             </h2>
             <label>
               なまえ
@@ -874,7 +1267,11 @@ export default function Game() {
                     ? "race-multi"
                     : screen === "endurance-friend"
                       ? "endurance-multi"
-                      : "versus",
+                      : screen === "chaos-friend"
+                        ? "hachamecha-tower"
+                        : screen === "itoken-friend"
+                          ? "hachamecha-itoken"
+                          : "versus",
                 )
               }
             >
@@ -913,6 +1310,13 @@ export default function Game() {
                 1人で遊ぶ
               </button>
             </div>
+            <button
+              className="big hachamecha-btn"
+              disabled={!hasValidName}
+              onClick={() => setScreen("hachamecha")}
+            >
+              ハチャメチャモード
+            </button>
             <div className="more">
               <button className="small" onClick={() => setScreen("gacha")}>
                 スタンプガチャ
