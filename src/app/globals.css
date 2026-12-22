@@ -1435,6 +1435,10 @@ h3 {
   height: 100%;
 }
 
+.split-grid.solo-grid {
+  grid-template-columns: 1fr;
+}
+
 .lane {
   position: relative;
   overflow: hidden;
@@ -1680,6 +1684,146 @@ h3 {
 
 .mini-status.ok {
   background: #1f9d3a;
+}
+
+/* ハチャメチャモード & 特殊ルールトグル */
+.hachamecha-btn {
+  width: 100%;
+  min-height: 54px;
+  border: 4px solid #a55eea;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #fff6ff, #f3e5ff);
+  color: #6c2bd9;
+  font-size: 18px;
+}
+
+.chaos-toggle-list {
+  display: grid;
+  gap: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.chaos-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 3px solid #d5ebf5;
+  border-radius: 12px;
+  background: #f5fbfe;
+  text-align: left;
+}
+
+.chaos-toggle span {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.chaos-toggle b {
+  font-size: 14px;
+}
+
+.chaos-toggle small {
+  font-size: 11px;
+  opacity: 0.78;
+}
+
+.chaos-toggle.on {
+  border-color: #a55eea;
+  background: #f5ebff;
+}
+
+.chaos-toggle:disabled {
+  opacity: 0.85;
+}
+
+.toggle-pill {
+  flex: none;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #c7d9e4;
+  color: var(--ink);
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.chaos-toggle.on .toggle-pill {
+  background: #8e44ad;
+  color: #fff;
+}
+
+.chaos-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.chaos-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #f3e5ff;
+  color: #6c2bd9;
+  font-size: 11px;
+}
+
+/* いとけんゲーム（スイカゲーム風） */
+.next-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fff3cf;
+  color: var(--orange);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.next-chip img {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+}
+
+.evo-bar {
+  position: absolute;
+  z-index: 3;
+  right: 8px;
+  bottom: calc(var(--safe-bottom) + 8px);
+  left: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.88);
+  pointer-events: none;
+  overflow-x: auto;
+}
+
+.evo-item {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+}
+
+.evo-item.goal {
+  width: 44px;
+  height: 44px;
+  filter: drop-shadow(0 0 4px var(--sun));
+}
+
+.evo-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 
 .battle.desktop .stats {
