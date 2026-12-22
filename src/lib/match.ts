@@ -8,7 +8,7 @@ export const CHAOS_CPU_MEMBER: Member = { id: CHAOS_CPU_ID, name: "CPU" };
 
 export const TURN_SECONDS = 30;
 const AIM_LIMIT = 4.6;
-const INTRO_MS = 2200;
+const INTRO_MS = 600;
 const SEND_INTERVAL = 80;
 /** 相手側の映像は少し遅らせて再生し、通信の揺れを吸収する */
 const PLAYBACK_DELAY = 0.18;
